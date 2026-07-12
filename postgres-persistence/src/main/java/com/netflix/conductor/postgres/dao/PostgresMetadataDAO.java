@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.events.EventHandler;
@@ -40,6 +41,8 @@ import com.google.common.base.Preconditions;
 import jakarta.annotation.*;
 
 public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO, EventHandlerDAO {
+
+    private static final char CACHE_KEY_SEP = '\u0000';
 
     private final ConcurrentHashMap<String, TaskDef> taskDefCache = new ConcurrentHashMap<>();
     private static final String CLASS_NAME = PostgresMetadataDAO.class.getSimpleName();
@@ -80,6 +83,14 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
         }
     }
 
+    private static String cacheKey(String tenantId, String taskName) {
+        return tenantId + CACHE_KEY_SEP + taskName;
+    }
+
+    private static String cacheKey(String taskName) {
+        return cacheKey(TenantContext.getTenantId(), taskName);
+    }
+
     @Override
     public TaskDef createTaskDef(TaskDef taskDef) {
         validate(taskDef);
@@ -97,7 +108,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     @Override
     public TaskDef getTaskDef(String name) {
         Preconditions.checkNotNull(name, "TaskDef name cannot be null");
-        TaskDef taskDef = taskDefCache.get(name);
+        TaskDef taskDef = taskDefCache.get(cacheKey(name));
         if (taskDef == null) {
             if (logger.isTraceEnabled()) {
                 logger.trace("Cache miss: {}", name);
@@ -115,16 +126,19 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
 
     @Override
     public void removeTaskDef(String name) {
-        final String DELETE_TASKDEF_QUERY = "DELETE FROM meta_task_def WHERE name = ?";
+        final String DELETE_TASKDEF_QUERY =
+                "DELETE FROM meta_task_def WHERE tenant_id = ? AND name = ?";
 
         executeWithTransaction(
                 DELETE_TASKDEF_QUERY,
                 q -> {
-                    if (!q.addParameter(name).executeDelete()) {
+                    if (!q.addParameter(TenantContext.getTenantId())
+                            .addParameter(name)
+                            .executeDelete()) {
                         throw new NotFoundException("No such task definition");
                     }
 
-                    taskDefCache.remove(name);
+                    taskDefCache.remove(cacheKey(name));
                 });
     }
 
@@ -152,24 +166,28 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     @Override
     public Optional<WorkflowDef> getLatestWorkflowDef(String name) {
         final String GET_LATEST_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE NAME = ? AND "
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND NAME = ? AND "
                         + "version = latest_version";
 
         return Optional.ofNullable(
                 queryWithTransaction(
                         GET_LATEST_WORKFLOW_DEF_QUERY,
-                        q -> q.addParameter(name).executeAndFetchFirst(WorkflowDef.class)));
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
+                                        .executeAndFetchFirst(WorkflowDef.class)));
     }
 
     @Override
     public Optional<WorkflowDef> getWorkflowDef(String name, int version) {
         final String GET_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE NAME = ? AND version = ?";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND NAME = ? AND version = ?";
         return Optional.ofNullable(
                 queryWithTransaction(
                         GET_WORKFLOW_DEF_QUERY,
                         q ->
-                                q.addParameter(name)
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
                                         .addParameter(version)
                                         .executeAndFetchFirst(WorkflowDef.class)));
     }
@@ -177,7 +195,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     @Override
     public void removeWorkflowDef(String name, Integer version) {
         final String DELETE_WORKFLOW_QUERY =
-                "DELETE from meta_workflow_def WHERE name = ? AND version = ?";
+                "DELETE from meta_workflow_def WHERE tenant_id = ? AND name = ? AND version = ?";
 
         withTransaction(
                 tx -> {
@@ -186,7 +204,10 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                             tx,
                             DELETE_WORKFLOW_QUERY,
                             q -> {
-                                if (!q.addParameter(name).addParameter(version).executeDelete()) {
+                                if (!q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
+                                        .addParameter(version)
+                                        .executeDelete()) {
                                     throw new NotFoundException(
                                             String.format(
                                                     "No such workflow definition: %s version: %d",
@@ -200,62 +221,82 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     }
 
     public List<String> findAll() {
-        final String FIND_ALL_WORKFLOW_DEF_QUERY = "SELECT DISTINCT name FROM meta_workflow_def";
+        final String FIND_ALL_WORKFLOW_DEF_QUERY =
+                "SELECT DISTINCT name FROM meta_workflow_def WHERE tenant_id = ?";
         return queryWithTransaction(
-                FIND_ALL_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(String.class));
+                FIND_ALL_WORKFLOW_DEF_QUERY,
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(String.class));
     }
 
     @Override
     public List<String> getWorkflowNames() {
-        final String QUERY = "SELECT DISTINCT name FROM meta_workflow_def ORDER BY name";
-        return queryWithTransaction(QUERY, q -> q.executeAndFetch(String.class));
+        final String QUERY =
+                "SELECT DISTINCT name FROM meta_workflow_def WHERE tenant_id = ? ORDER BY name";
+        return queryWithTransaction(
+                QUERY,
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(String.class));
     }
 
     @Override
     public List<WorkflowDef> getAllWorkflowDefs() {
         final String GET_ALL_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def ORDER BY name, version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? ORDER BY name, version";
 
         return queryWithTransaction(
-                GET_ALL_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(WorkflowDef.class));
+                GET_ALL_WORKFLOW_DEF_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     @Override
     public List<WorkflowDef> getAllWorkflowDefsLatestVersions() {
         final String GET_ALL_WORKFLOW_DEF_LATEST_VERSIONS_QUERY =
-                "SELECT json_data FROM meta_workflow_def wd WHERE wd.version = (SELECT MAX(version) FROM meta_workflow_def wd2 WHERE wd2.name = wd.name)";
+                "SELECT json_data FROM meta_workflow_def wd WHERE wd.tenant_id = ? AND wd.version = "
+                        + "(SELECT MAX(version) FROM meta_workflow_def wd2 WHERE wd2.tenant_id = wd.tenant_id AND wd2.name = wd.name)";
         return queryWithTransaction(
                 GET_ALL_WORKFLOW_DEF_LATEST_VERSIONS_QUERY,
-                q -> q.executeAndFetch(WorkflowDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     public List<WorkflowDef> getAllLatest() {
         final String GET_ALL_LATEST_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE version = " + "latest_version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND version = "
+                        + "latest_version";
 
         return queryWithTransaction(
-                GET_ALL_LATEST_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(WorkflowDef.class));
+                GET_ALL_LATEST_WORKFLOW_DEF_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     public List<WorkflowDef> getAllVersions(String name) {
         final String GET_ALL_VERSIONS_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE name = ? " + "ORDER BY version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND name = ? "
+                        + "ORDER BY version";
 
         return queryWithTransaction(
                 GET_ALL_VERSIONS_WORKFLOW_DEF_QUERY,
-                q -> q.addParameter(name).executeAndFetch(WorkflowDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     @Override
     public List<WorkflowDefSummary> getWorkflowVersions(String name) {
         final String QUERY =
                 "SELECT version, created_on, modified_on FROM meta_workflow_def "
-                        + "WHERE name = ? ORDER BY version";
+                        + "WHERE tenant_id = ? AND name = ? ORDER BY version";
 
         return queryWithTransaction(
                 QUERY,
                 q ->
-                        q.addParameter(name)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
                                 .executeAndFetch(
                                         rs -> {
                                             List<WorkflowDefSummary> summaries = new ArrayList<>();
@@ -280,8 +321,8 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
         Preconditions.checkNotNull(eventHandler.getName(), "EventHandler name cannot be null");
 
         final String INSERT_EVENT_HANDLER_QUERY =
-                "INSERT INTO meta_event_handler (name, event, active, json_data) "
-                        + "VALUES (?, ?, ?, ?)";
+                "INSERT INTO meta_event_handler (tenant_id, name, event, active, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?)";
 
         withTransaction(
                 tx -> {
@@ -296,7 +337,8 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                             tx,
                             INSERT_EVENT_HANDLER_QUERY,
                             q ->
-                                    q.addParameter(eventHandler.getName())
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(eventHandler.getName())
                                             .addParameter(eventHandler.getEvent())
                                             .addParameter(eventHandler.isActive())
                                             .addJsonParameter(eventHandler)
@@ -312,7 +354,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
         final String UPDATE_EVENT_HANDLER_QUERY =
                 "UPDATE meta_event_handler SET "
                         + "event = ?, active = ?, json_data = ?, "
-                        + "modified_on = CURRENT_TIMESTAMP WHERE name = ?";
+                        + "modified_on = CURRENT_TIMESTAMP WHERE tenant_id = ? AND name = ?";
         // @formatter:on
 
         withTransaction(
@@ -330,6 +372,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                                     q.addParameter(eventHandler.getEvent())
                                             .addParameter(eventHandler.isActive())
                                             .addJsonParameter(eventHandler)
+                                            .addParameter(TenantContext.getTenantId())
                                             .addParameter(eventHandler.getName())
                                             .executeUpdate());
                 });
@@ -337,7 +380,8 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
 
     @Override
     public void removeEventHandler(String name) {
-        final String DELETE_EVENT_HANDLER_QUERY = "DELETE FROM meta_event_handler WHERE name = ?";
+        final String DELETE_EVENT_HANDLER_QUERY =
+                "DELETE FROM meta_event_handler WHERE tenant_id = ? AND name = ?";
 
         withTransaction(
                 tx -> {
@@ -350,25 +394,32 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                     execute(
                             tx,
                             DELETE_EVENT_HANDLER_QUERY,
-                            q -> q.addParameter(name).executeDelete());
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(name)
+                                            .executeDelete());
                 });
     }
 
     @Override
     public List<EventHandler> getAllEventHandlers() {
-        final String READ_ALL_EVENT_HANDLER_QUERY = "SELECT json_data FROM meta_event_handler";
+        final String READ_ALL_EVENT_HANDLER_QUERY =
+                "SELECT json_data FROM meta_event_handler WHERE tenant_id = ?";
         return queryWithTransaction(
-                READ_ALL_EVENT_HANDLER_QUERY, q -> q.executeAndFetch(EventHandler.class));
+                READ_ALL_EVENT_HANDLER_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(EventHandler.class));
     }
 
     @Override
     public List<EventHandler> getEventHandlersForEvent(String event, boolean activeOnly) {
         final String READ_ALL_EVENT_HANDLER_BY_EVENT_QUERY =
-                "SELECT json_data FROM meta_event_handler WHERE event = ?";
+                "SELECT json_data FROM meta_event_handler WHERE tenant_id = ? AND event = ?";
         return queryWithTransaction(
                 READ_ALL_EVENT_HANDLER_BY_EVENT_QUERY,
                 q -> {
-                    q.addParameter(event);
+                    q.addParameter(TenantContext.getTenantId()).addParameter(event);
                     return q.executeAndFetch(
                             rs -> {
                                 List<EventHandler> handlers = new ArrayList<>();
@@ -415,12 +466,15 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
      */
     private EventHandler getEventHandler(Connection connection, String name) {
         final String READ_ONE_EVENT_HANDLER_QUERY =
-                "SELECT json_data FROM meta_event_handler WHERE name = ?";
+                "SELECT json_data FROM meta_event_handler WHERE tenant_id = ? AND name = ?";
 
         return query(
                 connection,
                 READ_ONE_EVENT_HANDLER_QUERY,
-                q -> q.addParameter(name).executeAndFetchFirst(EventHandler.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(EventHandler.class));
     }
 
     /**
@@ -429,16 +483,21 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
      *
      * @param connection The {@link Connection} to use for queries.
      * @param def The {@code WorkflowDef} to check for.
-     * @return {@literal true} if a {@code WorkflowDef} already exists with the same values.
+     * @return {@code true} if a {@code WorkflowDef} already exists with the same values.
      */
     private Boolean workflowExists(Connection connection, WorkflowDef def) {
         final String CHECK_WORKFLOW_DEF_EXISTS_QUERY =
-                "SELECT COUNT(*) FROM meta_workflow_def WHERE name = ? AND " + "version = ?";
+                "SELECT COUNT(*) FROM meta_workflow_def WHERE tenant_id = ? AND name = ? AND "
+                        + "version = ?";
 
         return query(
                 connection,
                 CHECK_WORKFLOW_DEF_EXISTS_QUERY,
-                q -> q.addParameter(def.getName()).addParameter(def.getVersion()).exists());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(def.getName())
+                                .addParameter(def.getVersion())
+                                .exists());
     }
 
     /**
@@ -451,14 +510,15 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
      */
     private Optional<Integer> getLatestVersion(Connection tx, String name) {
         final String GET_LATEST_WORKFLOW_DEF_VERSION =
-                "SELECT max(version) AS version FROM meta_workflow_def WHERE " + "name = ?";
+                "SELECT max(version) AS version FROM meta_workflow_def WHERE tenant_id = ? AND "
+                        + "name = ?";
 
         Integer val =
                 query(
                         tx,
                         GET_LATEST_WORKFLOW_DEF_VERSION,
                         q -> {
-                            q.addParameter(name);
+                            q.addParameter(TenantContext.getTenantId()).addParameter(name);
                             return q.executeAndFetch(
                                     rs -> {
                                         if (!rs.next()) {
@@ -482,17 +542,23 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
      */
     private void updateLatestVersion(Connection tx, String name, int version) {
         final String UPDATE_WORKFLOW_DEF_LATEST_VERSION_QUERY =
-                "UPDATE meta_workflow_def SET latest_version = ? " + "WHERE name = ?";
+                "UPDATE meta_workflow_def SET latest_version = ? "
+                        + "WHERE tenant_id = ? AND name = ?";
 
         execute(
                 tx,
                 UPDATE_WORKFLOW_DEF_LATEST_VERSION_QUERY,
-                q -> q.addParameter(version).addParameter(name).executeUpdate());
+                q ->
+                        q.addParameter(version)
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeUpdate());
     }
 
     private void insertOrUpdateWorkflowDef(Connection tx, WorkflowDef def) {
         final String INSERT_WORKFLOW_DEF_QUERY =
-                "INSERT INTO meta_workflow_def (name, version, json_data) VALUES (?," + " ?, ?)";
+                "INSERT INTO meta_workflow_def (tenant_id, name, version, json_data) VALUES (?,"
+                        + " ?, ?, ?)";
 
         Optional<Integer> version = getLatestVersion(tx, def.getName());
         if (!workflowExists(tx, def)) {
@@ -500,7 +566,8 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                     tx,
                     INSERT_WORKFLOW_DEF_QUERY,
                     q ->
-                            q.addParameter(def.getName())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(def.getName())
                                     .addParameter(def.getVersion())
                                     .addJsonParameter(def)
                                     .executeUpdate());
@@ -509,7 +576,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
             final String UPDATE_WORKFLOW_DEF_QUERY =
                     "UPDATE meta_workflow_def "
                             + "SET json_data = ?, modified_on = CURRENT_TIMESTAMP "
-                            + "WHERE name = ? AND version = ?";
+                            + "WHERE tenant_id = ? AND name = ? AND version = ?";
             // @formatter:on
 
             execute(
@@ -517,6 +584,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                     UPDATE_WORKFLOW_DEF_QUERY,
                     q ->
                             q.addJsonParameter(def)
+                                    .addParameter(TenantContext.getTenantId())
                                     .addParameter(def.getName())
                                     .addParameter(def.getVersion())
                                     .executeUpdate());
@@ -530,15 +598,38 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     }
 
     /**
-     * Query persistence for all defined {@link TaskDef} data, and cache it in {@link
-     * #taskDefCache}.
+     * Query persistence for all defined {@link TaskDef} data across all tenants, and cache it in
+     * {@link #taskDefCache}. This is an internal cross-tenant operation because the background
+     * refresh thread has no tenant context; it rebuilds the entire multi-tenant cache.
      */
     private void refreshTaskDefs() {
         try {
             withTransaction(
                     tx -> {
                         Map<String, TaskDef> map = new HashMap<>();
-                        findAllTaskDefs(tx).forEach(taskDef -> map.put(taskDef.getName(), taskDef));
+                        // Internal cross-tenant cache refresh — no tenant filter.
+                        final String READ_ALL_CROSS_TENANT =
+                                "SELECT tenant_id, json_data FROM meta_task_def";
+                        query(
+                                tx,
+                                READ_ALL_CROSS_TENANT,
+                                q ->
+                                        q.executeAndFetch(
+                                                rs -> {
+                                                    while (rs.next()) {
+                                                        String tenantId = rs.getString("tenant_id");
+                                                        TaskDef taskDef =
+                                                                readValue(
+                                                                        rs.getString("json_data"),
+                                                                        TaskDef.class);
+                                                        map.put(
+                                                                cacheKey(
+                                                                        tenantId,
+                                                                        taskDef.getName()),
+                                                                taskDef);
+                                                    }
+                                                    return null;
+                                                }));
 
                         synchronized (taskDefCache) {
                             taskDefCache.clear();
@@ -556,15 +647,19 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
     }
 
     /**
-     * Query persistence for all defined {@link TaskDef} data.
+     * Query persistence for all defined {@link TaskDef} data for the current tenant.
      *
      * @param tx The {@link Connection} to use for queries.
      * @return A new {@code List<TaskDef>} with all the {@code TaskDef} data that was retrieved.
      */
     private List<TaskDef> findAllTaskDefs(Connection tx) {
-        final String READ_ALL_TASKDEF_QUERY = "SELECT json_data FROM meta_task_def";
+        final String READ_ALL_TASKDEF_QUERY =
+                "SELECT json_data FROM meta_task_def WHERE tenant_id = ?";
 
-        return query(tx, READ_ALL_TASKDEF_QUERY, q -> q.executeAndFetch(TaskDef.class));
+        return query(
+                tx,
+                READ_ALL_TASKDEF_QUERY,
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(TaskDef.class));
     }
 
     /**
@@ -574,19 +669,24 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
      * @return {@literal null} if nothing is found, otherwise the {@code TaskDef}.
      */
     private TaskDef getTaskDefFromDB(String name) {
-        final String READ_ONE_TASKDEF_QUERY = "SELECT json_data FROM meta_task_def WHERE name = ?";
+        final String READ_ONE_TASKDEF_QUERY =
+                "SELECT json_data FROM meta_task_def WHERE tenant_id = ? AND name = ?";
 
         return queryWithTransaction(
                 READ_ONE_TASKDEF_QUERY,
-                q -> q.addParameter(name).executeAndFetchFirst(TaskDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(TaskDef.class));
     }
 
     private String insertOrUpdateTaskDef(TaskDef taskDef) {
         final String UPDATE_TASKDEF_QUERY =
-                "UPDATE meta_task_def SET json_data = ?, modified_on = CURRENT_TIMESTAMP WHERE name = ?";
+                "UPDATE meta_task_def SET json_data = ?, modified_on = CURRENT_TIMESTAMP "
+                        + "WHERE tenant_id = ? AND name = ?";
 
         final String INSERT_TASKDEF_QUERY =
-                "INSERT INTO meta_task_def (name, json_data) VALUES (?, ?)";
+                "INSERT INTO meta_task_def (tenant_id, name, json_data) VALUES (?, ?, ?)";
 
         return getWithRetriedTransactions(
                 tx -> {
@@ -596,6 +696,7 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                             update -> {
                                 int result =
                                         update.addJsonParameter(taskDef)
+                                                .addParameter(TenantContext.getTenantId())
                                                 .addParameter(taskDef.getName())
                                                 .executeUpdate();
                                 if (result == 0) {
@@ -603,13 +704,14 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
                                             tx,
                                             INSERT_TASKDEF_QUERY,
                                             insert ->
-                                                    insert.addParameter(taskDef.getName())
+                                                    insert.addParameter(TenantContext.getTenantId())
+                                                            .addParameter(taskDef.getName())
                                                             .addJsonParameter(taskDef)
                                                             .executeUpdate());
                                 }
                             });
 
-                    taskDefCache.put(taskDef.getName(), taskDef);
+                    taskDefCache.put(cacheKey(taskDef.getName()), taskDef);
                     return taskDef.getName();
                 });
     }

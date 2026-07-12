@@ -54,6 +54,7 @@ public class SqliteExecutionDAOTest extends ExecutionDAOTest {
     // clean the database between tests.
     @Before
     public void before() {
+        flyway.clean();
         flyway.migrate();
     }
 

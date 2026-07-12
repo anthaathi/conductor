@@ -4,6 +4,10 @@
     "mappings": {
       "dynamic": false,
       "properties": {
+        "tenantId": {
+          "type": "keyword",
+          "index": true
+        },
         "correlationId": {
           "type": "keyword",
           "index": true

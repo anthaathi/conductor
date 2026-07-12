@@ -12,6 +12,7 @@
  */
 package com.netflix.conductor.cassandra.config;
 
+import org.conductoross.conductor.dao.TenantDAO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,6 +27,7 @@ import com.netflix.conductor.cassandra.dao.CassandraEventHandlerDAO;
 import com.netflix.conductor.cassandra.dao.CassandraExecutionDAO;
 import com.netflix.conductor.cassandra.dao.CassandraMetadataDAO;
 import com.netflix.conductor.cassandra.dao.CassandraPollDataDAO;
+import com.netflix.conductor.cassandra.dao.CassandraTenantDAO;
 import com.netflix.conductor.cassandra.util.Statements;
 import com.netflix.conductor.dao.EventHandlerDAO;
 import com.netflix.conductor.dao.ExecutionDAO;
@@ -70,6 +72,12 @@ public class CassandraConfiguration {
     public Session session(Cluster cluster) {
         LOGGER.info("Initializing cassandra session");
         return cluster.connect();
+    }
+
+    @Bean
+    public TenantDAO cassandraTenantDAO(
+            Session session, ObjectMapper objectMapper, CassandraProperties properties) {
+        return new CassandraTenantDAO(session, objectMapper, properties);
     }
 
     @Bean

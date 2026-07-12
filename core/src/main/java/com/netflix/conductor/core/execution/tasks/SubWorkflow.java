@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -194,13 +195,22 @@ public class SubWorkflow extends WorkflowSystemTask {
 
             // Attach to the created child as soon as the workflow record exists. The child's
             // initial decide continues asynchronously through the decider queue.
+            String parentTenantId =
+                    workflow.getTenantId() == null
+                            ? TenantContext.getTenantId()
+                            : workflow.getTenantId();
             WorkflowModel subWorkflow =
-                    workflowExecutor.startWorkflowIdempotent(startWorkflowInput);
+                    TenantContext.callWithTenant(
+                            parentTenantId,
+                            () -> workflowExecutor.startWorkflowIdempotent(startWorkflowInput));
             if (subWorkflow.getStatus().isTerminal() && !subWorkflow.getStatus().isSuccessful()) {
                 // The deterministic ID collides with a previously-terminated child (e.g. after a
                 // rerun). Start a fresh child with a new random ID instead of reusing the dead one.
                 startWorkflowInput.setWorkflowId(idGenerator.generate());
-                subWorkflow = workflowExecutor.startWorkflowIdempotent(startWorkflowInput);
+                subWorkflow =
+                        TenantContext.callWithTenant(
+                                parentTenantId,
+                                () -> workflowExecutor.startWorkflowIdempotent(startWorkflowInput));
             }
             attachToSubWorkflow(task, subWorkflow);
         } catch (TransientException te) {

@@ -44,6 +44,7 @@ import {
 import ErrorPage from "pages/error/ErrorPage";
 import { EventMonitor } from "pages/eventMonitor/EventMonitor";
 import { EventMonitorDetail } from "pages/eventMonitor/EventMonitorDetail/EventMonitorDetail";
+import { Tenants } from "pages/tenant";
 import { SchedulerExecutions, WorkflowSearch } from "pages/executions";
 import { pluginRegistry } from "plugins/registry";
 import { RouteObject } from "react-router-dom";
@@ -57,6 +58,7 @@ import {
   SCHEDULER_DEFINITION_URL,
   TASK_DEF_URL,
   TASK_QUEUE_URL,
+  TENANTS_URL,
   WORKFLOW_DEFINITION_URL,
 } from "utils/constants/route";
 import {
@@ -163,6 +165,12 @@ const getCoreAuthenticatedRoutes = () => [
   {
     path: TASK_QUEUE_URL.BASE,
     element: <TaskQueue />,
+  },
+
+  // Tenants
+  {
+    path: TENANTS_URL.BASE,
+    element: <Tenants />,
   },
 
   // Event Monitor

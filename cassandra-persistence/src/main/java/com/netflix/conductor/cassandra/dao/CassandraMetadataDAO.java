@@ -45,11 +45,11 @@ import com.datastax.driver.core.exceptions.DriverException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFINITION_KEY;
-import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEFINITION_KEY;
-import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEF_INDEX_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEF_NAME_VERSION_KEY;
 import static com.netflix.conductor.common.metadata.tasks.TaskDef.ONE_HOUR;
+
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
 
 @Trace
 public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDAO {
@@ -151,7 +151,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     public void removeTaskDef(String name) {
         try {
             recordCassandraDaoRequests("removeTaskDef");
-            session.execute(deleteTaskDefStatement.bind(name));
+            session.execute(deleteTaskDefStatement.bind(getTenantId(), name));
         } catch (DriverException e) {
             Monitors.error(CLASS_NAME, "removeTaskDef");
             String errorMsg = String.format("Failed to remove task definition: %s", name);
@@ -166,6 +166,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
             String workflowDefinition = toJson(workflowDef);
             if (!session.execute(
                             insertWorkflowDefStatement.bind(
+                                    getTenantId(),
                                     workflowDef.getName(),
                                     workflowDef.getVersion(),
                                     workflowDefinition))
@@ -178,7 +179,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
                     getWorkflowDefIndexValue(workflowDef.getName(), workflowDef.getVersion());
             session.execute(
                     insertWorkflowDefVersionIndexStatement.bind(
-                            workflowDefIndex, workflowDefIndex));
+                            getTenantId(), workflowDefIndex, workflowDefIndex));
             recordCassandraDaoRequests("createWorkflowDef");
             recordCassandraDaoPayloadSize(
                     "createWorkflowDef", workflowDefinition.length(), "n/a", workflowDef.getName());
@@ -199,12 +200,15 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
             String workflowDefinition = toJson(workflowDef);
             session.execute(
                     updateWorkflowDefStatement.bind(
-                            workflowDefinition, workflowDef.getName(), workflowDef.getVersion()));
+                            workflowDefinition,
+                            getTenantId(),
+                            workflowDef.getName(),
+                            workflowDef.getVersion()));
             String workflowDefIndex =
                     getWorkflowDefIndexValue(workflowDef.getName(), workflowDef.getVersion());
             session.execute(
                     insertWorkflowDefVersionIndexStatement.bind(
-                            workflowDefIndex, workflowDefIndex));
+                            getTenantId(), workflowDefIndex, workflowDefIndex));
             recordCassandraDaoRequests("updateWorkflowDef");
             recordCassandraDaoPayloadSize(
                     "updateWorkflowDef", workflowDefinition.length(), "n/a", workflowDef.getName());
@@ -233,7 +237,8 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     public Optional<WorkflowDef> getWorkflowDef(String name, int version) {
         try {
             recordCassandraDaoRequests("getWorkflowDef");
-            ResultSet resultSet = session.execute(selectWorkflowDefStatement.bind(name, version));
+            ResultSet resultSet =
+                    session.execute(selectWorkflowDefStatement.bind(getTenantId(), name, version));
             WorkflowDef workflowDef =
                     Optional.ofNullable(resultSet.one())
                             .map(
@@ -254,10 +259,10 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     @Override
     public void removeWorkflowDef(String name, Integer version) {
         try {
-            session.execute(deleteWorkflowDefStatement.bind(name, version));
+            session.execute(deleteWorkflowDefStatement.bind(getTenantId(), name, version));
             session.execute(
                     deleteWorkflowDefIndexStatement.bind(
-                            WORKFLOW_DEF_INDEX_KEY, getWorkflowDefIndexValue(name, version)));
+                            getTenantId(), getWorkflowDefIndexValue(name, version)));
         } catch (DriverException e) {
             Monitors.error(CLASS_NAME, "removeWorkflowDef");
             String errorMsg =
@@ -272,7 +277,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     public List<WorkflowDef> getAllWorkflowDefs() {
         try {
             ResultSet resultSet =
-                    session.execute(selectAllWorkflowDefsStatement.bind(WORKFLOW_DEF_INDEX_KEY));
+                    session.execute(selectAllWorkflowDefsStatement.bind(getTenantId()));
             List<Row> rows = resultSet.all();
             if (rows.size() == 0) {
                 LOGGER.info("No workflow definitions were found.");
@@ -302,8 +307,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
         try {
             ResultSet resultSet =
                     session.execute(
-                            selectAllWorkflowDefsLatestVersionsStatement.bind(
-                                    WORKFLOW_DEF_INDEX_KEY));
+                            selectAllWorkflowDefsLatestVersionsStatement.bind(getTenantId()));
             List<Row> rows = resultSet.all();
             if (rows.size() == 0) {
                 LOGGER.info("No workflow definitions were found.");
@@ -341,7 +345,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
 
     private TaskDef getTaskDefFromDB(String name) {
         try {
-            ResultSet resultSet = session.execute(selectTaskDefStatement.bind(name));
+            ResultSet resultSet = session.execute(selectTaskDefStatement.bind(getTenantId(), name));
             recordCassandraDaoRequests("getTaskDef", name, null);
             return Optional.ofNullable(resultSet.one()).map(this::setDefaults).orElse(null);
         } catch (DriverException e) {
@@ -355,7 +359,7 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     @SuppressWarnings("unchecked")
     private List<TaskDef> getAllTaskDefsFromDB() {
         try {
-            ResultSet resultSet = session.execute(selectAllTaskDefsStatement.bind(TASK_DEFS_KEY));
+            ResultSet resultSet = session.execute(selectAllTaskDefsStatement.bind(getTenantId()));
             List<Row> rows = resultSet.all();
             if (rows.size() == 0) {
                 LOGGER.info("No task definitions were found.");
@@ -373,7 +377,8 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     private List<WorkflowDef> getAllWorkflowDefVersions(String name) {
         try {
             ResultSet resultSet =
-                    session.execute(selectAllWorkflowDefVersionsByNameStatement.bind(name));
+                    session.execute(
+                            selectAllWorkflowDefVersionsByNameStatement.bind(getTenantId(), name));
             recordCassandraDaoRequests("getAllWorkflowDefVersions", "n/a", name);
             List<Row> rows = resultSet.all();
             if (rows.size() == 0) {
@@ -398,7 +403,8 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     private TaskDef insertOrUpdateTaskDef(TaskDef taskDef) {
         try {
             String taskDefinition = toJson(taskDef);
-            session.execute(insertTaskDefStatement.bind(taskDef.getName(), taskDefinition));
+            session.execute(
+                    insertTaskDefStatement.bind(getTenantId(), taskDef.getName(), taskDefinition));
             recordCassandraDaoRequests("storeTaskDef");
             recordCassandraDaoPayloadSize(
                     "storeTaskDef", taskDefinition.length(), taskDef.getName(), "n/a");

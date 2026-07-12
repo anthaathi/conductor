@@ -38,6 +38,8 @@ import jakarta.annotation.PostConstruct;
 
 import static com.netflix.conductor.cassandra.config.cache.CachingConfig.EVENT_HANDLER_CACHE;
 
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
 @Trace
 public class CacheableEventHandlerDAO implements EventHandlerDAO {
 
@@ -59,6 +61,18 @@ public class CacheableEventHandlerDAO implements EventHandlerDAO {
         this.cacheManager = cacheManager;
     }
 
+    // Tenant-aware cache key: tenantId + NUL + name. Keeps one tenant's handlers from leaking
+    // to another tenant through the shared cache.
+    private static final String KEY_DELIM = "\u0000";
+
+    public static String eventHandlerCacheKey(String name) {
+        return getTenantId() + KEY_DELIM + name;
+    }
+
+    private static String tenantPrefix() {
+        return getTenantId() + KEY_DELIM;
+    }
+
     @PostConstruct
     public void scheduleEventHandlerRefresh() {
         long cacheRefreshTime = properties.getEventHandlerCacheRefreshInterval().getSeconds();
@@ -68,33 +82,52 @@ public class CacheableEventHandlerDAO implements EventHandlerDAO {
     }
 
     @Override
-    @CachePut(value = EVENT_HANDLER_CACHE, key = "#eventHandler.name")
+    @CachePut(
+            value = EVENT_HANDLER_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableEventHandlerDAO).eventHandlerCacheKey(#eventHandler.name)")
     public void addEventHandler(EventHandler eventHandler) {
         cassandraEventHandlerDAO.addEventHandler(eventHandler);
     }
 
     @Override
-    @CachePut(value = EVENT_HANDLER_CACHE, key = "#eventHandler.name")
+    @CachePut(
+            value = EVENT_HANDLER_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableEventHandlerDAO).eventHandlerCacheKey(#eventHandler.name)")
     public void updateEventHandler(EventHandler eventHandler) {
         cassandraEventHandlerDAO.updateEventHandler(eventHandler);
     }
 
     @Override
-    @CacheEvict(EVENT_HANDLER_CACHE)
+    @CacheEvict(
+            value = EVENT_HANDLER_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableEventHandlerDAO).eventHandlerCacheKey(#name)")
     public void removeEventHandler(String name) {
         cassandraEventHandlerDAO.removeEventHandler(name);
     }
 
     @Override
     public List<EventHandler> getAllEventHandlers() {
-        Object nativeCache = cacheManager.getCache(EVENT_HANDLER_CACHE).getNativeCache();
-        if (nativeCache != null && nativeCache instanceof ConcurrentHashMap) {
-            ConcurrentHashMap cacheMap = (ConcurrentHashMap) nativeCache;
-            if (!cacheMap.isEmpty()) {
-                List<EventHandler> eventHandlers = new ArrayList<>();
-                cacheMap.values().stream()
-                        .filter(element -> element != null && element instanceof EventHandler)
-                        .forEach(element -> eventHandlers.add((EventHandler) element));
+        Cache eventHandlersCache = cacheManager.getCache(EVENT_HANDLER_CACHE);
+        Object nativeCache = eventHandlersCache.getNativeCache();
+        String prefix = tenantPrefix();
+        if (nativeCache instanceof ConcurrentHashMap) {
+            ConcurrentHashMap<Object, Object> cacheMap =
+                    (ConcurrentHashMap<Object, Object>) nativeCache;
+            List<EventHandler> eventHandlers = new ArrayList<>();
+            cacheMap.entrySet().stream()
+                    .filter(
+                            entry ->
+                                    entry.getKey() != null
+                                            && entry.getKey().toString().startsWith(prefix))
+                    .filter(
+                            entry ->
+                                    entry.getValue() != null
+                                            && entry.getValue() instanceof EventHandler)
+                    .forEach(entry -> eventHandlers.add((EventHandler) entry.getValue()));
+            if (!eventHandlers.isEmpty()) {
                 return eventHandlers;
             }
         }
@@ -119,10 +152,20 @@ public class CacheableEventHandlerDAO implements EventHandlerDAO {
     private List<EventHandler> refreshEventHandlersCache() {
         try {
             Cache eventHandlersCache = cacheManager.getCache(EVENT_HANDLER_CACHE);
-            eventHandlersCache.clear();
+            String prefix = tenantPrefix();
+            // Only evict the current tenant's entries; other tenants' cached handlers are kept.
+            if (eventHandlersCache.getNativeCache() instanceof ConcurrentHashMap) {
+                ConcurrentHashMap<Object, Object> cacheMap =
+                        (ConcurrentHashMap<Object, Object>) eventHandlersCache.getNativeCache();
+                cacheMap.keySet().stream()
+                        .filter(k -> k != null && k.toString().startsWith(prefix))
+                        .forEach(cacheMap::remove);
+            }
             List<EventHandler> eventHandlers = cassandraEventHandlerDAO.getAllEventHandlers();
             eventHandlers.forEach(
-                    eventHandler -> eventHandlersCache.put(eventHandler.getName(), eventHandler));
+                    eventHandler ->
+                            eventHandlersCache.put(
+                                    eventHandlerCacheKey(eventHandler.getName()), eventHandler));
             LOGGER.debug("Refreshed event handlers, total num: " + eventHandlers.size());
             return eventHandlers;
         } catch (Exception e) {

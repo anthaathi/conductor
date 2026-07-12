@@ -16,6 +16,7 @@ import java.util.*;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.run.SearchResult;
@@ -54,15 +55,16 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
                     execute(
                             tx,
                             """
-                            INSERT INTO scheduler (scheduler_name, workflow_name, json_data, next_run_time)
-                            VALUES (?, ?, ?, ?)
-                            ON CONFLICT (scheduler_name)
+                            INSERT INTO scheduler (tenant_id, scheduler_name, workflow_name, json_data, next_run_time)
+                            VALUES (?, ?, ?, ?, ?)
+                            ON CONFLICT (tenant_id, scheduler_name)
                             DO UPDATE SET workflow_name = EXCLUDED.workflow_name,
                                           json_data     = EXCLUDED.json_data,
                                           next_run_time = EXCLUDED.next_run_time
                             """,
                             q -> {
-                                q.addParameter(schedule.getName())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(schedule.getName())
                                         .addParameter(
                                                 schedule.getStartWorkflowRequest() != null
                                                         ? schedule.getStartWorkflowRequest()
@@ -72,38 +74,48 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
                                         .addParameter(schedule.getNextRunTime())
                                         .executeUpdate();
                             });
-                    // Reset the cached next-run-time so SchedulerService can set a fresh value
-                    // via setNextRunTimeInEpoch after recomputing the schedule.
                     execute(
                             tx,
-                            "DELETE FROM scheduler_next_run WHERE key = ?",
-                            q -> q.addParameter(schedule.getName()).executeDelete());
+                            "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND key = ?",
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(schedule.getName())
+                                            .executeDelete());
                 });
     }
 
     @Override
     public WorkflowScheduleModel findScheduleByName(String name) {
         Monitors.recordDaoRequests(DAO_NAME, "findScheduleByName", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler WHERE scheduler_name = ?";
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?";
         return queryWithTransaction(
-                sql, q -> q.addParameter(name).executeAndFetchFirst(WorkflowScheduleModel.class));
+                sql,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(WorkflowScheduleModel.class));
     }
 
     @Override
     public List<WorkflowScheduleModel> getAllSchedules() {
         Monitors.recordDaoRequests(DAO_NAME, "getAllSchedules", "n/a", "n/a");
         return queryWithTransaction(
-                "SELECT json_data FROM scheduler",
-                q -> q.executeAndFetch(WorkflowScheduleModel.class));
+                "SELECT json_data FROM scheduler WHERE tenant_id = ?",
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowScheduleModel.class));
     }
 
     @Override
     public List<WorkflowScheduleModel> findAllSchedules(String workflowName) {
         Monitors.recordDaoRequests(DAO_NAME, "findAllSchedules", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler WHERE workflow_name = ?";
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND workflow_name = ?";
         return queryWithTransaction(
                 sql,
-                q -> q.addParameter(workflowName).executeAndFetch(WorkflowScheduleModel.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowName)
+                                .executeAndFetch(WorkflowScheduleModel.class));
     }
 
     @Override
@@ -112,12 +124,14 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
         if (names == null || names.isEmpty()) {
             return new HashMap<>();
         }
-        String sql = "SELECT json_data FROM scheduler WHERE scheduler_name = ANY(?)";
+        String sql =
+                "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name = ANY(?)";
         List<WorkflowScheduleModel> schedules =
                 queryWithTransaction(
                         sql,
                         q -> {
-                            q.addParameter(new ArrayList<>(names));
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(new ArrayList<>(names));
                             return q.executeAndFetch(WorkflowScheduleModel.class);
                         });
         Map<String, WorkflowScheduleModel> result = new HashMap<>();
@@ -130,20 +144,21 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
     @Override
     public void deleteWorkflowSchedule(String name) {
         Monitors.recordDaoRequests(DAO_NAME, "deleteWorkflowSchedule", "n/a", "n/a");
+        String tenantId = TenantContext.getTenantId();
         withTransaction(
                 tx -> {
                     execute(
                             tx,
-                            "DELETE FROM scheduler_execution WHERE schedule_name = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler_execution WHERE tenant_id = ? AND schedule_name = ?",
+                            q -> q.addParameter(tenantId).addParameter(name).executeDelete());
                     execute(
                             tx,
-                            "DELETE FROM scheduler_next_run WHERE key = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND key = ?",
+                            q -> q.addParameter(tenantId).addParameter(name).executeDelete());
                     execute(
                             tx,
-                            "DELETE FROM scheduler WHERE scheduler_name = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?",
+                            q -> q.addParameter(tenantId).addParameter(name).executeDelete());
                 });
     }
 
@@ -152,16 +167,17 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
         Monitors.recordDaoRequests(DAO_NAME, "saveExecutionRecord", "n/a", "n/a");
         String sql =
                 """
-                INSERT INTO scheduler_execution (execution_id, schedule_name, state, json_data)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT (execution_id)
+                INSERT INTO scheduler_execution (tenant_id, execution_id, schedule_name, state, json_data)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (tenant_id, execution_id)
                 DO UPDATE SET state     = EXCLUDED.state,
                               json_data = EXCLUDED.json_data
                 """;
         executeWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(execution.getExecutionId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(execution.getExecutionId())
                                 .addParameter(execution.getScheduleName())
                                 .addParameter(
                                         execution.getState() != null
@@ -174,11 +190,13 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
     @Override
     public WorkflowScheduleExecutionModel readExecutionRecord(String executionId) {
         Monitors.recordDaoRequests(DAO_NAME, "readExecutionRecord", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler_execution WHERE execution_id = ?";
+        String sql =
+                "SELECT json_data FROM scheduler_execution WHERE tenant_id = ? AND execution_id = ?";
         return queryWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(executionId)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(executionId)
                                 .executeAndFetchFirst(WorkflowScheduleExecutionModel.class));
     }
 
@@ -186,40 +204,49 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
     public void removeExecutionRecord(String executionId) {
         Monitors.recordDaoRequests(DAO_NAME, "removeExecutionRecord", "n/a", "n/a");
         executeWithTransaction(
-                "DELETE FROM scheduler_execution WHERE execution_id = ?",
-                q -> q.addParameter(executionId).executeDelete());
+                "DELETE FROM scheduler_execution WHERE tenant_id = ? AND execution_id = ?",
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(executionId)
+                                .executeDelete());
     }
 
     @Override
     public List<String> getPendingExecutionRecordIds() {
         Monitors.recordDaoRequests(DAO_NAME, "getPendingExecutionRecordIds", "n/a", "n/a");
         return queryWithTransaction(
-                "SELECT execution_id FROM scheduler_execution WHERE state = 'POLLED'",
-                q -> q.executeAndFetch(String.class));
+                "SELECT execution_id FROM scheduler_execution WHERE tenant_id = ? AND state = 'POLLED'",
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(String.class));
     }
 
     @Override
     public long getNextRunTimeInEpoch(String scheduleName) {
         Monitors.recordDaoRequests(DAO_NAME, "getNextRunTimeInEpoch", "n/a", "n/a");
-        String sql = "SELECT epoch_millis FROM scheduler_next_run WHERE key = ?";
+        String sql = "SELECT epoch_millis FROM scheduler_next_run WHERE tenant_id = ? AND key = ?";
         Long result =
                 queryWithTransaction(
-                        sql, q -> q.addParameter(scheduleName).executeAndFetchFirst(Long.class));
+                        sql,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(scheduleName)
+                                        .executeAndFetchFirst(Long.class));
         return result == null ? -1L : result;
     }
 
     @Override
     public void setNextRunTimeInEpoch(String scheduleName, long epochMillis) {
         Monitors.recordDaoRequests(DAO_NAME, "setNextRunTimeInEpoch", "n/a", "n/a");
-        // Upsert into scheduler_next_run so any key is accepted: schedule names (single-cron) and
-        // JSON payload strings like {"name":"s","cron":"...","id":0} (multi-cron) both work.
         executeWithTransaction(
                 """
-                INSERT INTO scheduler_next_run (key, epoch_millis)
-                VALUES (?, ?)
-                ON CONFLICT (key) DO UPDATE SET epoch_millis = EXCLUDED.epoch_millis
+                INSERT INTO scheduler_next_run (tenant_id, key, epoch_millis)
+                VALUES (?, ?, ?)
+                ON CONFLICT (tenant_id, key) DO UPDATE SET epoch_millis = EXCLUDED.epoch_millis
                 """,
-                q -> q.addParameter(scheduleName).addParameter(epochMillis).executeUpdate());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(scheduleName)
+                                .addParameter(epochMillis)
+                                .executeUpdate());
     }
 
     @Override
@@ -232,8 +259,9 @@ public class PostgresSchedulerDAO extends PostgresBaseDAO implements SchedulerDA
             int size,
             List<String> sortOptions) {
         Monitors.recordDaoRequests(DAO_NAME, "searchSchedules", "n/a", "n/a");
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
 
         if (workflowName != null && !workflowName.isEmpty()) {
             where.append(" AND workflow_name = ?");

@@ -60,7 +60,8 @@ public class RedisEventHandlerDAO extends BaseDynoDAO implements EventHandlerDAO
                     "EventHandler with name %s already exists!", eventHandler.getName());
         }
         index(eventHandler);
-        jedisProxy.hset(nsKey(EVENT_HANDLERS), eventHandler.getName(), toJson(eventHandler));
+        jedisProxy.hset(
+                tenantScopedNsKey(EVENT_HANDLERS), eventHandler.getName(), toJson(eventHandler));
         recordRedisDaoRequests("addEventHandler");
     }
 
@@ -76,7 +77,8 @@ public class RedisEventHandlerDAO extends BaseDynoDAO implements EventHandlerDAO
             removeIndex(existing);
         }
         index(eventHandler);
-        jedisProxy.hset(nsKey(EVENT_HANDLERS), eventHandler.getName(), toJson(eventHandler));
+        jedisProxy.hset(
+                tenantScopedNsKey(EVENT_HANDLERS), eventHandler.getName(), toJson(eventHandler));
         recordRedisDaoRequests("updateEventHandler");
     }
 
@@ -86,14 +88,14 @@ public class RedisEventHandlerDAO extends BaseDynoDAO implements EventHandlerDAO
         if (existing == null) {
             throw new NotFoundException("EventHandler with name %s not found!", name);
         }
-        jedisProxy.hdel(nsKey(EVENT_HANDLERS), name);
+        jedisProxy.hdel(tenantScopedNsKey(EVENT_HANDLERS), name);
         recordRedisDaoRequests("removeEventHandler");
         removeIndex(existing);
     }
 
     @Override
     public List<EventHandler> getAllEventHandlers() {
-        Map<String, String> all = jedisProxy.hgetAll(nsKey(EVENT_HANDLERS));
+        Map<String, String> all = jedisProxy.hgetAll(tenantScopedNsKey(EVENT_HANDLERS));
         List<EventHandler> handlers = new LinkedList<>();
         all.forEach(
                 (key, json) -> {
@@ -106,19 +108,19 @@ public class RedisEventHandlerDAO extends BaseDynoDAO implements EventHandlerDAO
 
     private void index(EventHandler eventHandler) {
         String event = eventHandler.getEvent();
-        String key = nsKey(EVENT_HANDLERS_BY_EVENT, event);
+        String key = tenantScopedNsKey(EVENT_HANDLERS_BY_EVENT, event);
         jedisProxy.sadd(key, eventHandler.getName());
     }
 
     private void removeIndex(EventHandler eventHandler) {
         String event = eventHandler.getEvent();
-        String key = nsKey(EVENT_HANDLERS_BY_EVENT, event);
+        String key = tenantScopedNsKey(EVENT_HANDLERS_BY_EVENT, event);
         jedisProxy.srem(key, eventHandler.getName());
     }
 
     @Override
     public List<EventHandler> getEventHandlersForEvent(String event, boolean activeOnly) {
-        String key = nsKey(EVENT_HANDLERS_BY_EVENT, event);
+        String key = tenantScopedNsKey(EVENT_HANDLERS_BY_EVENT, event);
         Set<String> names = jedisProxy.smembers(key);
         List<EventHandler> handlers = new LinkedList<>();
         for (String name : names) {
@@ -141,7 +143,7 @@ public class RedisEventHandlerDAO extends BaseDynoDAO implements EventHandlerDAO
         EventHandler eventHandler = null;
         String json;
         try {
-            json = jedisProxy.hget(nsKey(EVENT_HANDLERS), name);
+            json = jedisProxy.hget(tenantScopedNsKey(EVENT_HANDLERS), name);
         } catch (Exception e) {
             throw new TransientException("Unable to get event handler named " + name, e);
         }

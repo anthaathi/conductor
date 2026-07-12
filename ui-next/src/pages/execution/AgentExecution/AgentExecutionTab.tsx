@@ -16,6 +16,7 @@ import {
 import { AgentRunData, AgentStatus } from "./types";
 import { WorkflowExecution, WorkflowExecutionStatus } from "types/Execution";
 import { HumanInputPanel } from "./HumanInputPanel";
+import { fetchWithContext, fetchContextNonHook } from "plugins/fetch";
 
 /** Sub-agents and parent workflows reached from the debugger are themselves
  * agent executions — route them through /agentExecutions/:id so the sidebar
@@ -92,11 +93,16 @@ export function AgentExecutionTab({ execution }: AgentExecutionTabProps) {
       const targetId = sub.subWorkflowId ?? sub.id;
       if (!targetId) return;
 
-      // Check if this is a wrapper workflow and resolve inner ID
       try {
-        const res = await fetch(`/api/agent/executions/${targetId}/full`);
-        if (res.ok) {
-          const subExecution: WorkflowExecution = await res.json();
+        const subExecution: WorkflowExecution | null =
+          await fetchWithContext(
+            `agent/executions/${targetId}/full`,
+            fetchContextNonHook(),
+            {},
+            false,
+            false,
+          ).catch(() => null);
+        if (subExecution) {
           const innerId = findInnerSubWorkflowId(subExecution);
           if (innerId) {
             navigate(agentExecutionPath(innerId));

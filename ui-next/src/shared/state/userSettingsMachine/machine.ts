@@ -22,6 +22,7 @@ export const userSettingsMachine = createMachine<
       dismissedMessages: [],
       dismissAllMessages: false,
       isShowingConfettiThisSession: false,
+      activeTenantId: "default",
     },
     states: {
       [UserSettingsStates.INIT]: {
@@ -60,6 +61,10 @@ export const userSettingsMachine = createMachine<
           },
           [UserSettingsEventTypes.SET_DISMISS_ALL_MESSAGES]: {
             actions: "persistDismissAllMessages",
+            target: UserSettingsStates.SAVING_TO_STORAGE,
+          },
+          [UserSettingsEventTypes.SET_ACTIVE_TENANT]: {
+            actions: "persistActiveTenantId",
             target: UserSettingsStates.SAVING_TO_STORAGE,
           },
         },

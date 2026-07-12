@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Component;
 import com.netflix.conductor.annotations.VisibleForTesting;
 import com.netflix.conductor.core.LifecycleAwareComponent;
 import com.netflix.conductor.core.config.ConductorProperties;
+import com.netflix.conductor.core.events.queue.Message;
 import com.netflix.conductor.core.execution.AsyncSystemTaskExecutor;
 import com.netflix.conductor.core.utils.QueueUtils;
 import com.netflix.conductor.core.utils.SemaphoreUtil;
@@ -120,20 +122,22 @@ public class SystemTaskWorker extends LifecycleAwareComponent {
 
             LOGGER.debug("Polling queue: {} with {} slots acquired", queueName, messagesToAcquire);
 
-            List<String> polledTaskIds =
-                    queueDAO.pop(queueName, messagesToAcquire, queuePopTimeout);
+            List<Message> polledMessages =
+                    queueDAO.pollMessagesAcrossTenants(
+                            queueName, messagesToAcquire, queuePopTimeout);
 
             Monitors.recordTaskPoll(queueName);
-            LOGGER.debug("Polling queue:{}, got {} tasks", queueName, polledTaskIds.size());
+            LOGGER.debug("Polling queue:{}, got {} tasks", queueName, polledMessages.size());
 
-            if (!polledTaskIds.isEmpty()) {
+            if (!polledMessages.isEmpty()) {
                 // Immediately release unused slots when number of messages acquired is less than
                 // acquired slots
-                if (polledTaskIds.size() < messagesToAcquire) {
-                    semaphoreUtil.completeProcessing(messagesToAcquire - polledTaskIds.size());
+                if (polledMessages.size() < messagesToAcquire) {
+                    semaphoreUtil.completeProcessing(messagesToAcquire - polledMessages.size());
                 }
 
-                for (String taskId : polledTaskIds) {
+                for (Message message : polledMessages) {
+                    String taskId = message.getId();
                     if (StringUtils.isNotBlank(taskId)) {
                         LOGGER.debug(
                                 "Task: {} from queue: {} being sent to the workflow executor",
@@ -141,11 +145,17 @@ public class SystemTaskWorker extends LifecycleAwareComponent {
                                 queueName);
                         Monitors.recordTaskPollCount(queueName, 1);
 
-                        executionService.ackTaskReceived(taskId);
-
                         CompletableFuture<Void> taskCompletableFuture =
                                 CompletableFuture.runAsync(
-                                        () -> asyncSystemTaskExecutor.execute(systemTask, taskId),
+                                        () ->
+                                                TenantContext.runWithTenant(
+                                                        message.getTenantId(),
+                                                        () -> {
+                                                            executionService.ackTaskReceived(
+                                                                    taskId);
+                                                            asyncSystemTaskExecutor.execute(
+                                                                    systemTask, taskId);
+                                                        }),
                                         executorService);
 
                         // release permit after processing is complete

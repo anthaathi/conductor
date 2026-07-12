@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
+
 import com.netflix.conductor.core.events.queue.Message;
 
 /** DAO responsible for managing queuing for the tasks. */
@@ -91,6 +93,12 @@ public interface QueueDAO {
      */
     List<Message> pollMessages(String queueName, int count, int timeout);
 
+    default List<Message> pollMessagesAcrossTenants(String queueName, int count, int timeout) {
+        List<Message> messages = pollMessages(queueName, count, timeout);
+        messages.forEach(message -> message.setTenantId(TenantContext.getTenantId()));
+        return messages;
+    }
+
     /**
      * @param queueName Name of the queue
      * @param messageId Message id
@@ -110,6 +118,10 @@ public interface QueueDAO {
      */
     boolean ack(String queueName, String messageId);
 
+    default boolean ackAcrossTenants(String queueName, String messageId, String tenantId) {
+        return TenantContext.callWithTenant(tenantId, () -> ack(queueName, messageId));
+    }
+
     /**
      * Extend the lease of the unacknowledged message for longer period.
      *
@@ -120,6 +132,12 @@ public interface QueueDAO {
      * @return true if the message was updated with extended lease. false otherwise.
      */
     boolean setUnackTimeout(String queueName, String messageId, long unackTimeout);
+
+    default boolean setUnackTimeoutAcrossTenants(
+            String queueName, String messageId, String tenantId, long unackTimeout) {
+        return TenantContext.callWithTenant(
+                tenantId, () -> setUnackTimeout(queueName, messageId, unackTimeout));
+    }
 
     /**
      * Updates the unack timeout only if the new value would result in an earlier delivery than the

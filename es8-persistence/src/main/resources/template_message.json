@@ -3,6 +3,10 @@
     "settings": {},
     "mappings": {
       "properties": {
+        "tenantId": {
+          "type": "keyword",
+          "index": true
+        },
         "created": {
           "type": "date",
           "format": "strict_date_optional_time||epoch_millis"

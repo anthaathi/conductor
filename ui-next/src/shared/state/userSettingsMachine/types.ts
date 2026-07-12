@@ -3,6 +3,7 @@ export interface UserSettingsMachineContext {
   dismissedMessages: string[];
   dismissAllMessages: boolean;
   isShowingConfettiThisSession: boolean;
+  activeTenantId: string;
 }
 
 export enum UserSettingsStates {
@@ -18,6 +19,7 @@ export enum UserSettingsEventTypes {
   SET_FIRST_WORKFLOW_EXECUTED = "SET_FIRST_WORKFLOW_EXECUTED",
   ADD_DISMISSED_MESSAGE = "ADD_DISMISSED_MESSAGE",
   SET_DISMISS_ALL_MESSAGES = "SET_DISMISS_ALL_MESSAGES",
+  SET_ACTIVE_TENANT = "SET_ACTIVE_TENANT",
 }
 
 export type SetFirstWorkflowExecutedEvent = {
@@ -35,7 +37,13 @@ export type SetDismissAllMessagesEvent = {
   value: boolean;
 };
 
+export type SetActiveTenantEvent = {
+  type: UserSettingsEventTypes.SET_ACTIVE_TENANT;
+  tenantId: string;
+};
+
 export type UserSettingsEvents =
   | SetFirstWorkflowExecutedEvent
   | AddDismissedMessageEvent
-  | SetDismissAllMessagesEvent;
+  | SetDismissAllMessagesEvent
+  | SetActiveTenantEvent;

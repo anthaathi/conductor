@@ -22,6 +22,7 @@ import java.util.concurrent.*;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.events.EventExecution;
@@ -79,13 +80,16 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
     @Override
     public void indexWorkflow(WorkflowSummary workflow) {
         String INSERT_WORKFLOW_INDEX_SQL =
-                "INSERT INTO workflow_index (workflow_id, correlation_id, workflow_type, start_time, update_time, status, parent_workflow_id, classifier, json_data) "
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workflow_id) "
-                        + " DO UPDATE SET correlation_id = excluded.correlation_id, workflow_type = excluded.workflow_type, "
-                        + " start_time = excluded.start_time, status = excluded.status, json_data = excluded.json_data, "
-                        + " update_time = excluded.update_time, parent_workflow_id = excluded.parent_workflow_id, "
-                        + " classifier = excluded.classifier "
-                        + " WHERE excluded.update_time >= workflow_index.update_time";
+                "INSERT INTO workflow_index "
+                        + "(tenant_id, workflow_id, correlation_id, workflow_type, start_time, "
+                        + "update_time, status, parent_workflow_id, classifier, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT (tenant_id, workflow_id) DO UPDATE SET "
+                        + "correlation_id = excluded.correlation_id, workflow_type = excluded.workflow_type, "
+                        + "start_time = excluded.start_time, status = excluded.status, json_data = excluded.json_data, "
+                        + "update_time = excluded.update_time, parent_workflow_id = excluded.parent_workflow_id, "
+                        + "classifier = excluded.classifier "
+                        + "WHERE excluded.update_time >= workflow_index.update_time";
 
         if (onlyIndexOnStatusChange) {
             INSERT_WORKFLOW_INDEX_SQL += " AND workflow_index.status != excluded.status";
@@ -101,7 +105,8 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
                 queryWithTransaction(
                         INSERT_WORKFLOW_INDEX_SQL,
                         q ->
-                                q.addParameter(workflow.getWorkflowId())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(workflow.getWorkflowId())
                                         .addParameter(workflow.getCorrelationId())
                                         .addParameter(workflow.getWorkflowType())
                                         .addParameter(startTime.toString())
@@ -148,9 +153,12 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
     @Override
     public void indexTask(TaskSummary task) {
         String INSERT_TASK_INDEX_SQL =
-                "INSERT INTO task_index (task_id, task_type, task_def_name, status, start_time, update_time, workflow_type, json_data)"
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task_id) "
-                        + "DO UPDATE SET task_type = excluded.task_type, task_def_name = excluded.task_def_name, "
+                "INSERT INTO task_index "
+                        + "(tenant_id, task_id, task_type, task_def_name, status, start_time, "
+                        + "update_time, workflow_type, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT (tenant_id, task_id) DO UPDATE SET "
+                        + "task_type = excluded.task_type, task_def_name = excluded.task_def_name, "
                         + "status = excluded.status, update_time = excluded.update_time, json_data = excluded.json_data "
                         + "WHERE excluded.update_time >= task_index.update_time";
 
@@ -168,7 +176,8 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
                 queryWithTransaction(
                         INSERT_TASK_INDEX_SQL,
                         q ->
-                                q.addParameter(task.getTaskId())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(task.getTaskId())
                                         .addParameter(task.getTaskType())
                                         .addParameter(task.getTaskDefName())
                                         .addParameter(task.getStatus().toString())
@@ -211,12 +220,14 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
     @Override
     public void addTaskExecutionLogs(List<TaskExecLog> logs) {
         String INSERT_LOG =
-                "INSERT INTO task_execution_logs (task_id, created_time, log) VALUES (?, ?, ?)";
+                "INSERT INTO task_execution_logs "
+                        + "(tenant_id, task_id, created_time, log) VALUES (?, ?, ?, ?)";
         for (TaskExecLog log : logs) {
             queryWithTransaction(
                     INSERT_LOG,
                     q ->
-                            q.addParameter(log.getTaskId())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(log.getTaskId())
                                     .addParameter(new Timestamp(log.getCreatedTime()))
                                     .addParameter(log.getLog())
                                     .executeUpdate());
@@ -226,9 +237,11 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
     @Override
     public List<TaskExecLog> getTaskExecutionLogs(String taskId) {
         return queryWithTransaction(
-                "SELECT log, task_id, created_time FROM task_execution_logs WHERE task_id = ? ORDER BY created_time ASC",
+                "SELECT log, task_id, created_time FROM task_execution_logs "
+                        + "WHERE tenant_id = ? AND task_id = ? ORDER BY created_time ASC",
                 q ->
-                        q.addParameter(taskId)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskId)
                                 .executeAndFetch(
                                         rs -> {
                                             List<TaskExecLog> result = new ArrayList<>();
@@ -317,14 +330,23 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
 
     @Override
     public void removeWorkflow(String workflowId) {
-        String REMOVE_WORKFLOW_SQL = "DELETE FROM workflow_index WHERE workflow_id = ?";
+        String REMOVE_WORKFLOW_SQL =
+                "DELETE FROM workflow_index WHERE tenant_id = ? AND workflow_id = ?";
 
-        queryWithTransaction(REMOVE_WORKFLOW_SQL, q -> q.addParameter(workflowId).executeUpdate());
+        queryWithTransaction(
+                REMOVE_WORKFLOW_SQL,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowId)
+                                .executeUpdate());
     }
 
     @Override
     public CompletableFuture<Void> asyncRemoveWorkflow(String workflowId) {
-        return CompletableFuture.runAsync(() -> removeWorkflow(workflowId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeWorkflow(workflowId)),
+                executorService);
     }
 
     @Override
@@ -341,20 +363,32 @@ public class SqliteIndexDAO extends SqliteBaseDAO implements IndexDAO {
 
     @Override
     public void removeTask(String workflowId, String taskId) {
-        String REMOVE_TASK_SQL = "DELETE FROM task_index WHERE task_id = ?";
-        String REMOVE_TASK_EXECUTION_SQL = "DELETE FROM task_execution_logs WHERE task_id =?";
+        String REMOVE_TASK_SQL = "DELETE FROM task_index WHERE tenant_id = ? AND task_id = ?";
+        String REMOVE_TASK_EXECUTION_SQL =
+                "DELETE FROM task_execution_logs WHERE tenant_id = ? AND task_id = ?";
         withTransaction(
                 connection -> {
                     queryWithTransaction(
-                            REMOVE_TASK_SQL, q -> q.addParameter(taskId).executeUpdate());
+                            REMOVE_TASK_SQL,
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(taskId)
+                                            .executeUpdate());
                     queryWithTransaction(
-                            REMOVE_TASK_EXECUTION_SQL, q -> q.addParameter(taskId).executeUpdate());
+                            REMOVE_TASK_EXECUTION_SQL,
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(taskId)
+                                            .executeUpdate());
                 });
     }
 
     @Override
     public CompletableFuture<Void> asyncRemoveTask(String workflowId, String taskId) {
-        return CompletableFuture.runAsync(() -> removeTask(workflowId, taskId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeTask(workflowId, taskId)),
+                executorService);
     }
 
     @Override

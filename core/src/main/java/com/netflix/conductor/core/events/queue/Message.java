@@ -19,6 +19,7 @@ public class Message {
     private String payload;
     private String id;
     private String receipt;
+    private String tenantId;
     private int priority;
     private int timeout;
 
@@ -84,6 +85,14 @@ public class Message {
         this.receipt = receipt;
     }
 
+    public String getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(String tenantId) {
+        this.tenantId = tenantId;
+    }
+
     /**
      * Gets the message priority
      *
@@ -131,11 +140,12 @@ public class Message {
         return Objects.equals(payload, message.payload)
                 && Objects.equals(id, message.id)
                 && Objects.equals(priority, message.priority)
-                && Objects.equals(receipt, message.receipt);
+                && Objects.equals(receipt, message.receipt)
+                && Objects.equals(tenantId, message.tenantId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(payload, id, receipt, priority);
+        return Objects.hash(payload, id, receipt, priority, tenantId);
     }
 }

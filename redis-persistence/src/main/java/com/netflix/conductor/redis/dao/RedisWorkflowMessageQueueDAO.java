@@ -94,6 +94,6 @@ public class RedisWorkflowMessageQueueDAO extends BaseDynoDAO implements Workflo
     }
 
     private String queueKey(String workflowId) {
-        return nsKey(KEY_PREFIX + workflowId);
+        return tenantScopedNsKey(KEY_PREFIX + workflowId);
     }
 }

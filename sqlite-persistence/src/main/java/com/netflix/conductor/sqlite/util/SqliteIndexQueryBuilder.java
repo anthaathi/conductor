@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 
 import com.netflix.conductor.common.metadata.workflow.WorkflowClassifier;
 import com.netflix.conductor.sqlite.config.SqliteProperties;
@@ -51,6 +52,7 @@ public class SqliteIndexQueryBuilder {
         "update_time",
         "json_data",
         "parent_workflow_id",
+        "tenant_id",
         "classifier"
     };
 
@@ -189,6 +191,11 @@ public class SqliteIndexQueryBuilder {
         this.sort = sort != null ? sort : Collections.emptyList();
         this.allowFullTextQueries = true;
         this.allowJsonQueries = true;
+        Condition tenantCondition = new Condition();
+        tenantCondition.setAttribute("tenant_id");
+        tenantCondition.setOperator("=");
+        tenantCondition.setValues(List.of(TenantContext.getTenantId()));
+        this.conditions.add(tenantCondition);
         this.parseQuery(query);
         this.parseFreeText(freeText);
     }

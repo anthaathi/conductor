@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.tasks.PollData;
@@ -37,8 +38,10 @@ import jakarta.annotation.PreDestroy;
 
 public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO {
 
-    private ConcurrentHashMap<String, ConcurrentHashMap<String, PollData>> pollDataCache =
-            new ConcurrentHashMap<>();
+    // tenantId -> taskDefName -> domain -> PollData
+    private ConcurrentHashMap<
+                    String, ConcurrentHashMap<String, ConcurrentHashMap<String, PollData>>>
+            pollDataCache = new ConcurrentHashMap<>();
 
     private ScheduledExecutorService flushExecutor;
 
@@ -94,11 +97,11 @@ public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO 
         PollData pollData = new PollData(taskDefName, domain, workerId, System.currentTimeMillis());
 
         if (pollDataFlushInterval > 0) {
-            ConcurrentHashMap<String, PollData> domainPollData = pollDataCache.get(taskDefName);
-            if (domainPollData == null) {
-                domainPollData = new ConcurrentHashMap<>();
-                pollDataCache.put(taskDefName, domainPollData);
-            }
+            String tenantId = TenantContext.getTenantId();
+            ConcurrentHashMap<String, ConcurrentHashMap<String, PollData>> tenantMap =
+                    pollDataCache.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>());
+            ConcurrentHashMap<String, PollData> domainPollData =
+                    tenantMap.computeIfAbsent(taskDefName, k -> new ConcurrentHashMap<>());
             domainPollData.put(effectiveDomain, pollData);
         } else {
             withTransaction(tx -> insertOrUpdatePollData(tx, pollData, effectiveDomain));
@@ -110,7 +113,13 @@ public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO 
         PollData result;
 
         if (useReadCache) {
-            ConcurrentHashMap<String, PollData> domainPollData = pollDataCache.get(taskDefName);
+            String tenantId = TenantContext.getTenantId();
+            ConcurrentHashMap<String, ConcurrentHashMap<String, PollData>> tenantMap =
+                    pollDataCache.get(tenantId);
+            if (tenantMap == null) {
+                return null;
+            }
+            ConcurrentHashMap<String, PollData> domainPollData = tenantMap.get(taskDefName);
             if (domainPollData == null) {
                 return null;
             }
@@ -138,8 +147,14 @@ public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO 
             boolean previousAutoCommitMode = tx.getAutoCommit();
             tx.setAutoCommit(true);
             try {
-                String GET_ALL_POLL_DATA = "SELECT json_data FROM poll_data ORDER BY queue_name";
-                return query(tx, GET_ALL_POLL_DATA, q -> q.executeAndFetch(PollData.class));
+                String GET_ALL_POLL_DATA =
+                        "SELECT json_data FROM poll_data WHERE tenant_id = ? ORDER BY queue_name";
+                return query(
+                        tx,
+                        GET_ALL_POLL_DATA,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .executeAndFetch(PollData.class));
             } catch (Throwable th) {
                 throw new NonTransientException(th.getMessage(), th);
             } finally {
@@ -162,25 +177,30 @@ public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO 
              * dramatically even though it won't be used.
              */
             String UPDATE_POLL_DATA =
-                    "UPDATE poll_data SET json_data=?, modified_on=CURRENT_TIMESTAMP WHERE queue_name=? AND domain=?";
+                    "UPDATE poll_data SET json_data=?, modified_on=CURRENT_TIMESTAMP "
+                            + "WHERE tenant_id=? AND queue_name=? AND domain=?";
             int rowsUpdated =
                     query(
                             connection,
                             UPDATE_POLL_DATA,
                             q ->
                                     q.addJsonParameter(pollData)
+                                            .addParameter(TenantContext.getTenantId())
                                             .addParameter(pollData.getQueueName())
                                             .addParameter(domain)
                                             .executeUpdate());
 
             if (rowsUpdated == 0) {
                 String INSERT_POLL_DATA =
-                        "INSERT INTO poll_data (queue_name, domain, json_data, modified_on) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (queue_name,domain) DO UPDATE SET json_data=excluded.json_data, modified_on=excluded.modified_on";
+                        "INSERT INTO poll_data (tenant_id, queue_name, domain, json_data, modified_on) "
+                                + "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                                + "ON CONFLICT (tenant_id, queue_name, domain) DO UPDATE SET json_data=excluded.json_data, modified_on=excluded.modified_on";
                 execute(
                         connection,
                         INSERT_POLL_DATA,
                         q ->
-                                q.addParameter(pollData.getQueueName())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(pollData.getQueueName())
                                         .addParameter(domain)
                                         .addJsonParameter(pollData)
                                         .executeUpdate());
@@ -194,31 +214,46 @@ public class PostgresPollDataDAO extends PostgresBaseDAO implements PollDataDAO 
 
     private PollData readPollData(Connection connection, String queueName, String domain) {
         String GET_POLL_DATA =
-                "SELECT json_data FROM poll_data WHERE queue_name = ? AND domain = ?";
+                "SELECT json_data FROM poll_data WHERE tenant_id = ? AND queue_name = ? AND domain = ?";
         return query(
                 connection,
                 GET_POLL_DATA,
                 q ->
-                        q.addParameter(queueName)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
                                 .addParameter(domain)
                                 .executeAndFetchFirst(PollData.class));
     }
 
     private List<PollData> readAllPollData(String queueName) {
-        String GET_ALL_POLL_DATA = "SELECT json_data FROM poll_data WHERE queue_name = ?";
+        String GET_ALL_POLL_DATA =
+                "SELECT json_data FROM poll_data WHERE tenant_id = ? AND queue_name = ?";
         return queryWithTransaction(
-                GET_ALL_POLL_DATA, q -> q.addParameter(queueName).executeAndFetch(PollData.class));
+                GET_ALL_POLL_DATA,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeAndFetch(PollData.class));
     }
 
     private void flushData() {
         try {
-            for (Map.Entry<String, ConcurrentHashMap<String, PollData>> queue :
-                    pollDataCache.entrySet()) {
-                for (Map.Entry<String, PollData> domain : queue.getValue().entrySet()) {
-                    withTransaction(
-                            tx -> {
-                                insertOrUpdatePollData(tx, domain.getValue(), domain.getKey());
-                            });
+            for (Map.Entry<String, ConcurrentHashMap<String, ConcurrentHashMap<String, PollData>>>
+                    tenantEntry : pollDataCache.entrySet()) {
+                String tenantId = tenantEntry.getKey();
+                for (Map.Entry<String, ConcurrentHashMap<String, PollData>> queueEntry :
+                        tenantEntry.getValue().entrySet()) {
+                    for (Map.Entry<String, PollData> domain : queueEntry.getValue().entrySet()) {
+                        TenantContext.runWithTenant(
+                                tenantId,
+                                () ->
+                                        withTransaction(
+                                                tx ->
+                                                        insertOrUpdatePollData(
+                                                                tx,
+                                                                domain.getValue(),
+                                                                domain.getKey())));
+                    }
                 }
             }
             lastFlushTime = System.currentTimeMillis();

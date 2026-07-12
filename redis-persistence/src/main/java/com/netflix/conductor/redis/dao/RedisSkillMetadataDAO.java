@@ -65,21 +65,21 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
             String detailJson,
             Long createdAt,
             Long updatedAt) {
-        jedisProxy.hset(nsKey(SKILL_META, ownerId), field(name, version), detailJson);
+        jedisProxy.hset(tenantScopedNsKey(SKILL_META, ownerId), field(name, version), detailJson);
         if (makeLatest) {
-            jedisProxy.hset(nsKey(SKILL_LATEST, ownerId), name, version);
+            jedisProxy.hset(tenantScopedNsKey(SKILL_LATEST, ownerId), name, version);
         }
     }
 
     @Override
     public Optional<String> find(String ownerId, String name, String version) {
         return Optional.ofNullable(
-                jedisProxy.hget(nsKey(SKILL_META, ownerId), field(name, version)));
+                jedisProxy.hget(tenantScopedNsKey(SKILL_META, ownerId), field(name, version)));
     }
 
     @Override
     public Optional<String> latestVersion(String ownerId, String name) {
-        return Optional.ofNullable(jedisProxy.hget(nsKey(SKILL_LATEST, ownerId), name));
+        return Optional.ofNullable(jedisProxy.hget(tenantScopedNsKey(SKILL_LATEST, ownerId), name));
     }
 
     @Override
@@ -87,7 +87,7 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
         String prefix = name + SEP;
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, String> entry :
-                jedisProxy.hgetAll(nsKey(SKILL_META, ownerId)).entrySet()) {
+                jedisProxy.hgetAll(tenantScopedNsKey(SKILL_META, ownerId)).entrySet()) {
             if (entry.getKey().startsWith(prefix)) {
                 out.add(entry.getValue());
             }
@@ -97,13 +97,13 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
 
     @Override
     public List<String> list(String ownerId, boolean allVersions) {
-        Map<String, String> all = jedisProxy.hgetAll(nsKey(SKILL_META, ownerId));
+        Map<String, String> all = jedisProxy.hgetAll(tenantScopedNsKey(SKILL_META, ownerId));
         if (allVersions) {
             return new ArrayList<>(all.values());
         }
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, String> latest :
-                jedisProxy.hgetAll(nsKey(SKILL_LATEST, ownerId)).entrySet()) {
+                jedisProxy.hgetAll(tenantScopedNsKey(SKILL_LATEST, ownerId)).entrySet()) {
             String detail = all.get(field(latest.getKey(), latest.getValue()));
             if (detail != null) {
                 out.add(detail);
@@ -114,8 +114,8 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
 
     @Override
     public void delete(String ownerId, String name, String version) {
-        jedisProxy.hdel(nsKey(SKILL_META, ownerId), field(name, version));
-        String latest = jedisProxy.hget(nsKey(SKILL_LATEST, ownerId), name);
+        jedisProxy.hdel(tenantScopedNsKey(SKILL_META, ownerId), field(name, version));
+        String latest = jedisProxy.hget(tenantScopedNsKey(SKILL_LATEST, ownerId), name);
         if (version.equals(latest)) {
             recomputeLatest(ownerId, name);
         }
@@ -127,7 +127,7 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
         String newestVersion = null;
         long newestUpdatedAt = Long.MIN_VALUE;
         for (Map.Entry<String, String> entry :
-                jedisProxy.hgetAll(nsKey(SKILL_META, ownerId)).entrySet()) {
+                jedisProxy.hgetAll(tenantScopedNsKey(SKILL_META, ownerId)).entrySet()) {
             if (!entry.getKey().startsWith(prefix)) {
                 continue;
             }
@@ -139,9 +139,9 @@ public class RedisSkillMetadataDAO extends BaseDynoDAO implements SkillMetadataD
             }
         }
         if (newestVersion != null) {
-            jedisProxy.hset(nsKey(SKILL_LATEST, ownerId), name, newestVersion);
+            jedisProxy.hset(tenantScopedNsKey(SKILL_LATEST, ownerId), name, newestVersion);
         } else {
-            jedisProxy.hdel(nsKey(SKILL_LATEST, ownerId), name);
+            jedisProxy.hdel(tenantScopedNsKey(SKILL_LATEST, ownerId), name);
         }
     }
 

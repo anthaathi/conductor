@@ -17,6 +17,7 @@ import java.util.ArrayList;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.os2.dao.query.parser.Expression;
 import org.conductoross.conductor.os2.dao.query.parser.internal.ParserException;
 import org.opensearch.index.query.BoolQueryBuilder;
@@ -79,7 +80,10 @@ abstract class OpenSearchBaseDAO implements IndexDAO {
             Expression exp = Expression.fromString(expression);
             queryBuilder = exp.getFilterBuilder();
         }
-        BoolQueryBuilder filterQuery = QueryBuilders.boolQuery().must(queryBuilder);
+        BoolQueryBuilder filterQuery =
+                QueryBuilders.boolQuery()
+                        .must(queryBuilder)
+                        .filter(QueryBuilders.termQuery("tenantId", TenantContext.getTenantId()));
         QueryStringQueryBuilder stringQuery = QueryBuilders.queryStringQuery(queryString);
         return QueryBuilders.boolQuery().must(stringQuery).must(filterQuery);
     }

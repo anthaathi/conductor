@@ -31,12 +31,16 @@ import io.orkes.conductor.dao.scheduler.SchedulerDAO;
 import io.orkes.conductor.scheduler.model.WorkflowScheduleExecutionModel;
 import io.orkes.conductor.scheduler.model.WorkflowScheduleModel;
 
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
 /**
  * Cassandra implementation of {@link SchedulerDAO}.
  *
- * <p>Extends {@link CassandraBaseDAO} for session/properties management. Schedules are stored as
- * JSON blobs in the {@code scheduler_schedules} table. Execution records use the {@code
- * scheduler_executions} table. Tables are created by {@link #ensureTables()} on construction.
+ * <p>Extends {@link CassandraBaseDAO} for session/properties management. Schedules and executions
+ * are tenant-scoped: every table includes {@code tenant_id} as the first partition-key column and
+ * every statement binds {@link org.conductoross.conductor.core.tenant.TenantContext#getTenantId()}.
+ * Like the primary Cassandra tables, these are created with CREATE TABLE IF NOT EXISTS, so existing
+ * pre-tenant deployments keep their legacy tables and require an operator-managed migration.
  */
 public class CassandraSchedulerDAO extends CassandraBaseDAO implements SchedulerDAO {
 
@@ -48,6 +52,8 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
     private static final String TABLE_EXEC_BY_SCHEDULE = "scheduler_exec_by_schedule";
     private static final String TABLE_EXEC_BY_STATE = "scheduler_exec_by_state";
     private static final String TABLE_SCHED_BY_WORKFLOW = "scheduler_sched_by_workflow";
+
+    private static final String TENANT_ID = "tenant_id";
 
     // objectMapper is private in CassandraBaseDAO; keep a local reference for serialization
     private final ObjectMapper objectMapper;
@@ -90,10 +96,12 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                         + "."
                         + TABLE_SCHEDULES
                         + " ("
-                        + "scheduler_name text PRIMARY KEY,"
+                        + "tenant_id text,"
+                        + "scheduler_name text,"
                         + "workflow_name text,"
                         + "json_data text,"
-                        + "next_run_time bigint"
+                        + "next_run_time bigint,"
+                        + "PRIMARY KEY (tenant_id, scheduler_name)"
                         + ")");
         session.execute(
                 "CREATE TABLE IF NOT EXISTS "
@@ -101,10 +109,12 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                         + "."
                         + TABLE_EXECUTIONS
                         + " ("
-                        + "execution_id text PRIMARY KEY,"
+                        + "tenant_id text,"
+                        + "execution_id text,"
                         + "schedule_name text,"
                         + "state text,"
-                        + "json_data text"
+                        + "json_data text,"
+                        + "PRIMARY KEY (tenant_id, execution_id)"
                         + ")");
         // Denormalized lookup tables (replaces secondary indexes for efficient queries)
         session.execute(
@@ -112,22 +122,22 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                         + ks
                         + "."
                         + TABLE_EXEC_BY_SCHEDULE
-                        + " (schedule_name text, execution_id text,"
-                        + " PRIMARY KEY (schedule_name, execution_id))");
+                        + " (tenant_id text, schedule_name text, execution_id text,"
+                        + " PRIMARY KEY (tenant_id, schedule_name, execution_id))");
         session.execute(
                 "CREATE TABLE IF NOT EXISTS "
                         + ks
                         + "."
                         + TABLE_EXEC_BY_STATE
-                        + " (state text, execution_id text,"
-                        + " PRIMARY KEY (state, execution_id))");
+                        + " (tenant_id text, state text, execution_id text,"
+                        + " PRIMARY KEY (tenant_id, state, execution_id))");
         session.execute(
                 "CREATE TABLE IF NOT EXISTS "
                         + ks
                         + "."
                         + TABLE_SCHED_BY_WORKFLOW
-                        + " (workflow_name text, scheduler_name text,"
-                        + " PRIMARY KEY (workflow_name, scheduler_name))");
+                        + " (tenant_id text, workflow_name text, scheduler_name text,"
+                        + " PRIMARY KEY (tenant_id, workflow_name, scheduler_name))");
     }
 
     private void prepareStatements() {
@@ -138,34 +148,43 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                                 + ks
                                 + "."
                                 + TABLE_SCHEDULES
-                                + " (scheduler_name, workflow_name, json_data, next_run_time)"
-                                + " VALUES (?, ?, ?, ?)");
+                                + " (tenant_id, scheduler_name, workflow_name, json_data,"
+                                + " next_run_time) VALUES (?, ?, ?, ?, ?)");
         selectScheduleByNameStmt =
                 session.prepare(
                         "SELECT json_data FROM "
                                 + ks
                                 + "."
                                 + TABLE_SCHEDULES
-                                + " WHERE scheduler_name = ?");
+                                + " WHERE tenant_id = ? AND scheduler_name = ?");
         selectAllSchedulesStmt =
-                session.prepare("SELECT json_data FROM " + ks + "." + TABLE_SCHEDULES);
+                session.prepare(
+                        "SELECT json_data FROM "
+                                + ks
+                                + "."
+                                + TABLE_SCHEDULES
+                                + " WHERE tenant_id = ?");
         deleteScheduleStmt =
                 session.prepare(
-                        "DELETE FROM " + ks + "." + TABLE_SCHEDULES + " WHERE scheduler_name = ?");
+                        "DELETE FROM "
+                                + ks
+                                + "."
+                                + TABLE_SCHEDULES
+                                + " WHERE tenant_id = ? AND scheduler_name = ?");
         updateNextRunTimeStmt =
                 session.prepare(
                         "UPDATE "
                                 + ks
                                 + "."
                                 + TABLE_SCHEDULES
-                                + " SET next_run_time = ? WHERE scheduler_name = ?");
+                                + " SET next_run_time = ? WHERE tenant_id = ? AND scheduler_name = ?");
         selectNextRunTimeStmt =
                 session.prepare(
                         "SELECT next_run_time FROM "
                                 + ks
                                 + "."
                                 + TABLE_SCHEDULES
-                                + " WHERE scheduler_name = ?");
+                                + " WHERE tenant_id = ? AND scheduler_name = ?");
 
         upsertExecutionStmt =
                 session.prepare(
@@ -173,18 +192,22 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                                 + ks
                                 + "."
                                 + TABLE_EXECUTIONS
-                                + " (execution_id, schedule_name, state, json_data)"
-                                + " VALUES (?, ?, ?, ?)");
+                                + " (tenant_id, execution_id, schedule_name, state, json_data)"
+                                + " VALUES (?, ?, ?, ?, ?)");
         selectExecutionByIdStmt =
                 session.prepare(
                         "SELECT json_data, state FROM "
                                 + ks
                                 + "."
                                 + TABLE_EXECUTIONS
-                                + " WHERE execution_id = ?");
+                                + " WHERE tenant_id = ? AND execution_id = ?");
         deleteExecutionStmt =
                 session.prepare(
-                        "DELETE FROM " + ks + "." + TABLE_EXECUTIONS + " WHERE execution_id = ?");
+                        "DELETE FROM "
+                                + ks
+                                + "."
+                                + TABLE_EXECUTIONS
+                                + " WHERE tenant_id = ? AND execution_id = ?");
 
         // Lookup table statements
         insertExecByScheduleStmt =
@@ -193,71 +216,73 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_SCHEDULE
-                                + " (schedule_name, execution_id) VALUES (?, ?)");
+                                + " (tenant_id, schedule_name, execution_id) VALUES (?, ?, ?)");
         selectExecByScheduleStmt =
                 session.prepare(
                         "SELECT execution_id FROM "
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_SCHEDULE
-                                + " WHERE schedule_name = ?");
+                                + " WHERE tenant_id = ? AND schedule_name = ?");
         deleteExecByScheduleStmt =
                 session.prepare(
                         "DELETE FROM "
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_SCHEDULE
-                                + " WHERE schedule_name = ? AND execution_id = ?");
+                                + " WHERE tenant_id = ? AND schedule_name = ? AND execution_id = ?");
         insertExecByStateStmt =
                 session.prepare(
                         "INSERT INTO "
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_STATE
-                                + " (state, execution_id) VALUES (?, ?)");
+                                + " (tenant_id, state, execution_id) VALUES (?, ?, ?)");
         selectExecByStateStmt =
                 session.prepare(
                         "SELECT execution_id FROM "
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_STATE
-                                + " WHERE state = ?");
+                                + " WHERE tenant_id = ? AND state = ?");
         deleteExecByStateStmt =
                 session.prepare(
                         "DELETE FROM "
                                 + ks
                                 + "."
                                 + TABLE_EXEC_BY_STATE
-                                + " WHERE state = ? AND execution_id = ?");
+                                + " WHERE tenant_id = ? AND state = ? AND execution_id = ?");
         insertSchedByWorkflowStmt =
                 session.prepare(
                         "INSERT INTO "
                                 + ks
                                 + "."
                                 + TABLE_SCHED_BY_WORKFLOW
-                                + " (workflow_name, scheduler_name) VALUES (?, ?)");
+                                + " (tenant_id, workflow_name, scheduler_name) VALUES (?, ?, ?)");
         selectSchedByWorkflowStmt =
                 session.prepare(
                         "SELECT scheduler_name FROM "
                                 + ks
                                 + "."
                                 + TABLE_SCHED_BY_WORKFLOW
-                                + " WHERE workflow_name = ?");
+                                + " WHERE tenant_id = ? AND workflow_name = ?");
         deleteSchedByWorkflowStmt =
                 session.prepare(
                         "DELETE FROM "
                                 + ks
                                 + "."
                                 + TABLE_SCHED_BY_WORKFLOW
-                                + " WHERE workflow_name = ? AND scheduler_name = ?");
+                                + " WHERE tenant_id = ? AND workflow_name = ? AND scheduler_name = ?");
     }
 
     @Override
     public void updateSchedule(WorkflowScheduleModel schedule) {
-        Monitors.recordDaoRequests(DAO_NAME, "updateSchedule", "n/a", "n/a");
+        recordRequests("updateSchedule");
 
         // Remove old workflow_name lookup if workflow changed
-        Row existing = session.execute(selectScheduleByNameStmt.bind(schedule.getName())).one();
+        Row existing =
+                session.execute(selectScheduleByNameStmt.bind(getTenantId(), schedule.getName()))
+                        .one();
         if (existing != null) {
             WorkflowScheduleModel old =
                     fromJson(existing.getString("json_data"), WorkflowScheduleModel.class);
@@ -269,13 +294,16 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                                 ? schedule.getStartWorkflowRequest().getName()
                                 : null;
                 if (!oldWf.equals(newWf)) {
-                    session.execute(deleteSchedByWorkflowStmt.bind(oldWf, schedule.getName()));
+                    session.execute(
+                            deleteSchedByWorkflowStmt.bind(
+                                    getTenantId(), oldWf, schedule.getName()));
                 }
             }
         }
 
         session.execute(
                 upsertScheduleStmt.bind(
+                        getTenantId(),
                         schedule.getName(),
                         schedule.getStartWorkflowRequest() != null
                                 ? schedule.getStartWorkflowRequest().getName()
@@ -288,14 +316,16 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                 && schedule.getStartWorkflowRequest().getName() != null) {
             session.execute(
                     insertSchedByWorkflowStmt.bind(
-                            schedule.getStartWorkflowRequest().getName(), schedule.getName()));
+                            getTenantId(),
+                            schedule.getStartWorkflowRequest().getName(),
+                            schedule.getName()));
         }
     }
 
     @Override
     public WorkflowScheduleModel findScheduleByName(String name) {
-        Monitors.recordDaoRequests(DAO_NAME, "findScheduleByName", "n/a", "n/a");
-        Row row = session.execute(selectScheduleByNameStmt.bind(name)).one();
+        recordRequests("findScheduleByName");
+        Row row = session.execute(selectScheduleByNameStmt.bind(getTenantId(), name)).one();
         return row == null
                 ? null
                 : fromJson(row.getString("json_data"), WorkflowScheduleModel.class);
@@ -303,16 +333,17 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
 
     @Override
     public List<WorkflowScheduleModel> getAllSchedules() {
-        Monitors.recordDaoRequests(DAO_NAME, "getAllSchedules", "n/a", "n/a");
-        return session.execute(selectAllSchedulesStmt.bind()).all().stream()
+        recordRequests("getAllSchedules");
+        return session.execute(selectAllSchedulesStmt.bind(getTenantId())).all().stream()
                 .map(row -> fromJson(row.getString("json_data"), WorkflowScheduleModel.class))
                 .collect(Collectors.toList());
     }
 
     @Override
     public List<WorkflowScheduleModel> findAllSchedules(String workflowName) {
-        Monitors.recordDaoRequests(DAO_NAME, "findAllSchedules", "n/a", "n/a");
-        List<Row> lookupRows = session.execute(selectSchedByWorkflowStmt.bind(workflowName)).all();
+        recordRequests("findAllSchedules");
+        List<Row> lookupRows =
+                session.execute(selectSchedByWorkflowStmt.bind(getTenantId(), workflowName)).all();
         if (lookupRows.isEmpty()) {
             return new ArrayList<>();
         }
@@ -326,8 +357,8 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                         + properties.getKeyspace()
                         + "."
                         + TABLE_SCHEDULES
-                        + " WHERE scheduler_name IN ?";
-        ResultSet rs = session.execute(cql, schedulerNames);
+                        + " WHERE tenant_id = ? AND scheduler_name IN ?";
+        ResultSet rs = session.execute(cql, getTenantId(), schedulerNames);
         return rs.all().stream()
                 .map(row -> fromJson(row.getString("json_data"), WorkflowScheduleModel.class))
                 .collect(Collectors.toList());
@@ -335,18 +366,18 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
 
     @Override
     public Map<String, WorkflowScheduleModel> findAllByNames(Set<String> names) {
-        Monitors.recordDaoRequests(DAO_NAME, "findAllByNames", "n/a", "n/a");
+        recordRequests("findAllByNames");
         if (names == null || names.isEmpty()) {
             return new HashMap<>();
         }
-        // Cassandra IN clause on partition key
+        // Cassandra IN clause on partition key (tenant_id fully specified, scheduler_name IN)
         String cql =
                 "SELECT json_data FROM "
                         + properties.getKeyspace()
                         + "."
                         + TABLE_SCHEDULES
-                        + " WHERE scheduler_name IN ?";
-        ResultSet rs = session.execute(cql, new ArrayList<>(names));
+                        + " WHERE tenant_id = ? AND scheduler_name IN ?";
+        ResultSet rs = session.execute(cql, getTenantId(), new ArrayList<>(names));
         Map<String, WorkflowScheduleModel> result = new HashMap<>();
         for (Row row : rs) {
             WorkflowScheduleModel model =
@@ -358,10 +389,10 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
 
     @Override
     public void deleteWorkflowSchedule(String name) {
-        Monitors.recordDaoRequests(DAO_NAME, "deleteWorkflowSchedule", "n/a", "n/a");
+        recordRequests("deleteWorkflowSchedule");
 
         // Remove workflow lookup entry
-        Row schedRow = session.execute(selectScheduleByNameStmt.bind(name)).one();
+        Row schedRow = session.execute(selectScheduleByNameStmt.bind(getTenantId(), name)).one();
         if (schedRow != null) {
             WorkflowScheduleModel sched =
                     fromJson(schedRow.getString("json_data"), WorkflowScheduleModel.class);
@@ -369,12 +400,13 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                     && sched.getStartWorkflowRequest().getName() != null) {
                 session.execute(
                         deleteSchedByWorkflowStmt.bind(
-                                sched.getStartWorkflowRequest().getName(), name));
+                                getTenantId(), sched.getStartWorkflowRequest().getName(), name));
             }
         }
 
         // Delete all executions for this schedule using the lookup table
-        List<Row> execRows = session.execute(selectExecByScheduleStmt.bind(name)).all();
+        List<Row> execRows =
+                session.execute(selectExecByScheduleStmt.bind(getTenantId(), name)).all();
         if (!execRows.isEmpty()) {
             // Batch-fetch execution states using IN clause (avoids N+1 reads)
             List<String> execIds =
@@ -386,9 +418,9 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
                             + properties.getKeyspace()
                             + "."
                             + TABLE_EXECUTIONS
-                            + " WHERE execution_id IN ?";
+                            + " WHERE tenant_id = ? AND execution_id IN ?";
             Map<String, String> statesByExecId = new HashMap<>();
-            for (Row r : session.execute(cql, execIds)) {
+            for (Row r : session.execute(cql, getTenantId(), execIds)) {
                 statesByExecId.put(
                         r.getString("execution_id"),
                         r.isNull("state") ? null : r.getString("state"));
@@ -399,46 +431,51 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
             for (String execId : execIds) {
                 String state = statesByExecId.get(execId);
                 if (state != null) {
-                    batch.add(deleteExecByStateStmt.bind(state, execId));
+                    batch.add(deleteExecByStateStmt.bind(getTenantId(), state, execId));
                 }
-                batch.add(deleteExecutionStmt.bind(execId));
-                batch.add(deleteExecByScheduleStmt.bind(name, execId));
+                batch.add(deleteExecutionStmt.bind(getTenantId(), execId));
+                batch.add(deleteExecByScheduleStmt.bind(getTenantId(), name, execId));
             }
             session.execute(batch);
         }
-        session.execute(deleteScheduleStmt.bind(name));
+        session.execute(deleteScheduleStmt.bind(getTenantId(), name));
     }
 
     @Override
     public void saveExecutionRecord(WorkflowScheduleExecutionModel execution) {
-        Monitors.recordDaoRequests(DAO_NAME, "saveExecutionRecord", "n/a", "n/a");
+        recordRequests("saveExecutionRecord");
         String execId = execution.getExecutionId();
         String stateStr = execution.getState() != null ? execution.getState().name() : null;
 
         // If updating an existing record, remove old state lookup entry
-        Row existing = session.execute(selectExecutionByIdStmt.bind(execId)).one();
+        Row existing = session.execute(selectExecutionByIdStmt.bind(getTenantId(), execId)).one();
         if (existing != null) {
             String oldState = existing.isNull("state") ? null : existing.getString("state");
             if (oldState != null && !oldState.equals(stateStr)) {
-                session.execute(deleteExecByStateStmt.bind(oldState, execId));
+                session.execute(deleteExecByStateStmt.bind(getTenantId(), oldState, execId));
             }
         }
 
         session.execute(
                 upsertExecutionStmt.bind(
-                        execId, execution.getScheduleName(), stateStr, toJson(execution)));
+                        getTenantId(),
+                        execId,
+                        execution.getScheduleName(),
+                        stateStr,
+                        toJson(execution)));
 
         // Maintain lookup tables
-        session.execute(insertExecByScheduleStmt.bind(execution.getScheduleName(), execId));
+        session.execute(
+                insertExecByScheduleStmt.bind(getTenantId(), execution.getScheduleName(), execId));
         if (stateStr != null) {
-            session.execute(insertExecByStateStmt.bind(stateStr, execId));
+            session.execute(insertExecByStateStmt.bind(getTenantId(), stateStr, execId));
         }
     }
 
     @Override
     public WorkflowScheduleExecutionModel readExecutionRecord(String executionId) {
-        Monitors.recordDaoRequests(DAO_NAME, "readExecutionRecord", "n/a", "n/a");
-        Row row = session.execute(selectExecutionByIdStmt.bind(executionId)).one();
+        recordRequests("readExecutionRecord");
+        Row row = session.execute(selectExecutionByIdStmt.bind(getTenantId(), executionId)).one();
         return row == null
                 ? null
                 : fromJson(row.getString("json_data"), WorkflowScheduleExecutionModel.class);
@@ -446,32 +483,36 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
 
     @Override
     public void removeExecutionRecord(String executionId) {
-        Monitors.recordDaoRequests(DAO_NAME, "removeExecutionRecord", "n/a", "n/a");
+        recordRequests("removeExecutionRecord");
         // Read execution to get schedule_name and state for lookup table cleanup
-        Row row = session.execute(selectExecutionByIdStmt.bind(executionId)).one();
+        Row row = session.execute(selectExecutionByIdStmt.bind(getTenantId(), executionId)).one();
         if (row != null) {
             WorkflowScheduleExecutionModel exec =
                     fromJson(row.getString("json_data"), WorkflowScheduleExecutionModel.class);
-            session.execute(deleteExecByScheduleStmt.bind(exec.getScheduleName(), executionId));
+            session.execute(
+                    deleteExecByScheduleStmt.bind(
+                            getTenantId(), exec.getScheduleName(), executionId));
             if (exec.getState() != null) {
-                session.execute(deleteExecByStateStmt.bind(exec.getState().name(), executionId));
+                session.execute(
+                        deleteExecByStateStmt.bind(
+                                getTenantId(), exec.getState().name(), executionId));
             }
         }
-        session.execute(deleteExecutionStmt.bind(executionId));
+        session.execute(deleteExecutionStmt.bind(getTenantId(), executionId));
     }
 
     @Override
     public List<String> getPendingExecutionRecordIds() {
-        Monitors.recordDaoRequests(DAO_NAME, "getPendingExecutionRecordIds", "n/a", "n/a");
-        return session.execute(selectExecByStateStmt.bind("POLLED")).all().stream()
+        recordRequests("getPendingExecutionRecordIds");
+        return session.execute(selectExecByStateStmt.bind(getTenantId(), "POLLED")).all().stream()
                 .map(row -> row.getString("execution_id"))
                 .collect(Collectors.toList());
     }
 
     @Override
     public long getNextRunTimeInEpoch(String scheduleName) {
-        Monitors.recordDaoRequests(DAO_NAME, "getNextRunTimeInEpoch", "n/a", "n/a");
-        Row row = session.execute(selectNextRunTimeStmt.bind(scheduleName)).one();
+        recordRequests("getNextRunTimeInEpoch");
+        Row row = session.execute(selectNextRunTimeStmt.bind(getTenantId(), scheduleName)).one();
         if (row == null || row.isNull("next_run_time")) {
             return -1L;
         }
@@ -480,8 +521,8 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
 
     @Override
     public void setNextRunTimeInEpoch(String scheduleName, long epochMillis) {
-        Monitors.recordDaoRequests(DAO_NAME, "setNextRunTimeInEpoch", "n/a", "n/a");
-        session.execute(updateNextRunTimeStmt.bind(epochMillis, scheduleName));
+        recordRequests("setNextRunTimeInEpoch");
+        session.execute(updateNextRunTimeStmt.bind(epochMillis, getTenantId(), scheduleName));
     }
 
     @Override
@@ -493,9 +534,9 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
             int start,
             int size,
             List<String> sortOptions) {
-        Monitors.recordDaoRequests(DAO_NAME, "searchSchedules", "n/a", "n/a");
-        // Cassandra doesn't support complex queries; fetch all and filter in-memory.
-        // Acceptable for schedule counts (typically < 1000 per deployment).
+        recordRequests("searchSchedules");
+        // Cassandra doesn't support complex queries; fetch all (already tenant-scoped) and filter
+        // in-memory. Acceptable for schedule counts (typically < 1000 per tenant).
         List<WorkflowScheduleModel> all = getAllSchedules();
         List<WorkflowScheduleModel> filtered =
                 all.stream()
@@ -526,6 +567,10 @@ public class CassandraSchedulerDAO extends CassandraBaseDAO implements Scheduler
         List<WorkflowScheduleModel> page =
                 start < filtered.size() ? filtered.subList(start, end) : List.of();
         return new SearchResult<>(totalHits, page);
+    }
+
+    private void recordRequests(String action) {
+        Monitors.recordDaoRequests(DAO_NAME, action, "n/a", "n/a");
     }
 
     private String toJson(Object value) {

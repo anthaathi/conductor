@@ -10,6 +10,7 @@
  */
 
 import CodeIcon from "@mui/icons-material/Code";
+import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import PlayIcon from "@mui/icons-material/PlayArrowOutlined";
 import PlaylistPlayIcon from "@mui/icons-material/PlaylistPlay";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
@@ -30,10 +31,10 @@ import {
   SKILLS_URL,
   TASK_DEF_URL,
   TASK_QUEUE_URL,
+  TENANTS_URL,
   WORKFLOW_DEFINITION_URL,
   WORKFLOW_EXECUTION_URL,
 } from "utils/constants/route";
-
 const isPlayground = featureFlags.isEnabled(FEATURES.PLAYGROUND);
 const hideFeedbackForm = !featureFlags.isEnabled(FEATURES.SHOW_FEEDBACK_FORM);
 const hideScheduler = !featureFlags.isEnabled(FEATURES.SCHEDULER);
@@ -50,6 +51,7 @@ const CORE_SIDEBAR_POSITIONS = {
     executionsSubMenu: 100,
     runWorkflow: 200,
     definitionsSubMenu: 300,
+    tenantsItem: 350,
     helpMenu: 400,
     swaggerItem: 500,
   },
@@ -257,6 +259,17 @@ export function getCoreSidebarItems(open: boolean): MenuItemType[] {
           position: D.schedulerDefItem,
         },
       ],
+    },
+    // Tenants
+    {
+      id: "tenantsItem",
+      title: "Tenants",
+      icon: <BusinessOutlinedIcon />,
+      linkTo: TENANTS_URL.BASE,
+      shortcuts: [],
+      hotkeys: "",
+      hidden: false,
+      position: R.tenantsItem,
     },
     // Help menu
     {

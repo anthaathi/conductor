@@ -20,6 +20,7 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.dao.FileMetadataDAO;
 import org.conductoross.conductor.model.FileModel;
 import org.conductoross.conductor.model.file.FileUploadStatus;
@@ -34,25 +35,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMetadataDAO {
 
     private static final String INSERT_FILE =
-            "INSERT INTO file_metadata (file_id, file_name, content_type, "
+            "INSERT INTO file_metadata (tenant_id, file_id, file_name, content_type, "
                     + "storage_type, storage_path, upload_status, workflow_id, task_id, "
-                    + "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
-    private static final String SELECT_BY_ID = "SELECT * FROM file_metadata WHERE file_id = ?";
+    private static final String SELECT_BY_ID =
+            "SELECT * FROM file_metadata WHERE tenant_id = ? AND file_id = ?";
 
     private static final String UPDATE_STATUS =
             "UPDATE file_metadata SET upload_status = ?, updated_at = CURRENT_TIMESTAMP "
-                    + "WHERE file_id = ?";
+                    + "WHERE tenant_id = ? AND file_id = ?";
 
     private static final String UPDATE_UPLOAD_COMPLETE =
             "UPDATE file_metadata SET upload_status = ?, storage_content_hash = ?, "
                     + "storage_content_size = ?, updated_at = CURRENT_TIMESTAMP "
-                    + "WHERE file_id = ?";
+                    + "WHERE tenant_id = ? AND file_id = ?";
 
     private static final String SELECT_BY_WORKFLOW =
-            "SELECT * FROM file_metadata WHERE workflow_id = ?";
+            "SELECT * FROM file_metadata WHERE tenant_id = ? AND workflow_id = ?";
 
-    private static final String SELECT_BY_TASK = "SELECT * FROM file_metadata WHERE task_id = ?";
+    private static final String SELECT_BY_TASK =
+            "SELECT * FROM file_metadata WHERE tenant_id = ? AND task_id = ?";
 
     public PostgresFileMetadataDAO(
             RetryTemplate retryTemplate, ObjectMapper objectMapper, DataSource dataSource) {
@@ -64,7 +67,8 @@ public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMeta
         executeWithTransaction(
                 INSERT_FILE,
                 q ->
-                        q.addParameter(fileModel.getFileId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(fileModel.getFileId())
                                 .addParameter(fileModel.getFileName())
                                 .addParameter(fileModel.getContentType())
                                 .addParameter(fileModel.getStorageType().name())
@@ -82,7 +86,8 @@ public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMeta
         return queryWithTransaction(
                 SELECT_BY_ID,
                 q ->
-                        q.addParameter(fileId)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(fileId)
                                 .executeAndFetch(
                                         rs -> {
                                             if (!rs.next()) return null;
@@ -94,7 +99,11 @@ public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMeta
     public void updateUploadStatus(String fileId, FileUploadStatus status) {
         executeWithTransaction(
                 UPDATE_STATUS,
-                q -> q.addParameter(status.name()).addParameter(fileId).executeUpdate());
+                q ->
+                        q.addParameter(status.name())
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(fileId)
+                                .executeUpdate());
     }
 
     @Override
@@ -106,6 +115,7 @@ public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMeta
                         q.addParameter(status.name())
                                 .addParameter(contentHash)
                                 .addParameter(contentSize)
+                                .addParameter(TenantContext.getTenantId())
                                 .addParameter(fileId)
                                 .executeUpdate());
     }
@@ -114,13 +124,20 @@ public class PostgresFileMetadataDAO extends PostgresBaseDAO implements FileMeta
     public List<FileModel> getFilesByWorkflowId(String workflowId) {
         return queryWithTransaction(
                 SELECT_BY_WORKFLOW,
-                q -> q.addParameter(workflowId).executeAndFetch(this::toFileModelList));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowId)
+                                .executeAndFetch(this::toFileModelList));
     }
 
     @Override
     public List<FileModel> getFilesByTaskId(String taskId) {
         return queryWithTransaction(
-                SELECT_BY_TASK, q -> q.addParameter(taskId).executeAndFetch(this::toFileModelList));
+                SELECT_BY_TASK,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskId)
+                                .executeAndFetch(this::toFileModelList));
     }
 
     private List<FileModel> toFileModelList(ResultSet rs) throws SQLException {

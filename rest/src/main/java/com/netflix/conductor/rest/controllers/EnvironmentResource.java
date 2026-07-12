@@ -27,6 +27,10 @@ import io.swagger.v3.oas.annotations.Operation;
 
 import static com.netflix.conductor.rest.config.RequestMappingConstants.ENVIRONMENT;
 
+/**
+ * Exposes global, read-only process configuration. OSS environment variables intentionally remain
+ * deployment-scoped because there is no tenant-aware persistent environment store.
+ */
 @RestController
 @RequestMapping(value = ENVIRONMENT, produces = MediaType.APPLICATION_JSON_VALUE)
 public class EnvironmentResource {

@@ -117,7 +117,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     private TaskDef insertOrUpdateTaskDef(TaskDef taskDef) {
         // Store all task def in under one key
         String payload = toJson(taskDef);
-        jedisProxy.hset(nsKey(ALL_TASK_DEFS), taskDef.getName(), payload);
+        jedisProxy.hset(tenantScopedNsKey(ALL_TASK_DEFS), taskDef.getName(), payload);
         recordRedisDaoRequests("storeTaskDef");
         recordRedisDaoPayloadSize("storeTaskDef", payload.length(), taskDef.getName(), "n/a");
         refreshTaskDefs();
@@ -148,14 +148,14 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
 
     @Override
     public TaskDef getTaskDef(String name) {
-        return Optional.ofNullable(taskDefCache.get(name)).orElseGet(() -> getTaskDefFromDB(name));
+        return getTaskDefFromDB(name);
     }
 
     private TaskDef getTaskDefFromDB(String name) {
         Preconditions.checkNotNull(name, "TaskDef name cannot be null");
 
         TaskDef taskDef = null;
-        String taskDefJsonStr = jedisProxy.hget(nsKey(ALL_TASK_DEFS), name);
+        String taskDefJsonStr = jedisProxy.hget(tenantScopedNsKey(ALL_TASK_DEFS), name);
         if (taskDefJsonStr != null) {
             taskDef = readValue(taskDefJsonStr, TaskDef.class);
             recordRedisDaoRequests("getTaskDef");
@@ -178,7 +178,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
         List<TaskDef> allTaskDefs = new LinkedList<>();
 
         recordRedisDaoRequests("getAllTaskDefs");
-        Map<String, String> taskDefs = jedisProxy.hgetAll(nsKey(ALL_TASK_DEFS));
+        Map<String, String> taskDefs = jedisProxy.hgetAll(tenantScopedNsKey(ALL_TASK_DEFS));
         int size = 0;
         if (taskDefs.size() > 0) {
             for (String taskDefJsonStr : taskDefs.values()) {
@@ -198,7 +198,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     @Override
     public void removeTaskDef(String name) {
         Preconditions.checkNotNull(name, "TaskDef name cannot be null");
-        Long result = jedisProxy.hdel(nsKey(ALL_TASK_DEFS), name);
+        Long result = jedisProxy.hdel(tenantScopedNsKey(ALL_TASK_DEFS), name);
         if (!result.equals(1L)) {
             throw new NotFoundException("Cannot remove the task - no such task definition");
         }
@@ -209,7 +209,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     @Override
     public void createWorkflowDef(WorkflowDef def) {
         if (jedisProxy.hexists(
-                nsKey(WORKFLOW_DEF, def.getName()), String.valueOf(def.getVersion()))) {
+                tenantScopedNsKey(WORKFLOW_DEF, def.getName()), String.valueOf(def.getVersion()))) {
             throw new ConflictException("Workflow with %s already exists!", def.key());
         }
         _createOrUpdate(def);
@@ -234,7 +234,9 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
 
         if (optionalMaxVersion.isPresent()) {
             String latestdata =
-                    jedisProxy.hget(nsKey(WORKFLOW_DEF, name), optionalMaxVersion.get().toString());
+                    jedisProxy.hget(
+                            tenantScopedNsKey(WORKFLOW_DEF, name),
+                            optionalMaxVersion.get().toString());
             if (latestdata != null) {
                 workflowDef = readValue(latestdata, WorkflowDef.class);
             }
@@ -244,7 +246,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     }
 
     private Optional<Integer> getWorkflowMaxVersion(String workflowName) {
-        return jedisProxy.hkeys(nsKey(WORKFLOW_DEF, workflowName)).stream()
+        return jedisProxy.hkeys(tenantScopedNsKey(WORKFLOW_DEF, workflowName)).stream()
                 .filter(key -> !key.equals(LATEST))
                 .map(Integer::valueOf)
                 .max(Comparator.naturalOrder());
@@ -255,7 +257,8 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
         List<WorkflowDef> workflows = new LinkedList<>();
 
         recordRedisDaoRequests("getAllWorkflowDefsByName");
-        Map<String, String> workflowDefs = jedisProxy.hgetAll(nsKey(WORKFLOW_DEF, name));
+        Map<String, String> workflowDefs =
+                jedisProxy.hgetAll(tenantScopedNsKey(WORKFLOW_DEF, name));
         int size = 0;
         for (String key : workflowDefs.keySet()) {
             if (key.equals(LATEST)) {
@@ -277,7 +280,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
 
         recordRedisDaoRequests("getWorkflowDef");
         String workflowDefJsonString =
-                jedisProxy.hget(nsKey(WORKFLOW_DEF, name), String.valueOf(version));
+                jedisProxy.hget(tenantScopedNsKey(WORKFLOW_DEF, name), String.valueOf(version));
         if (workflowDefJsonString != null) {
             def = readValue(workflowDefJsonString, WorkflowDef.class);
             recordRedisDaoPayloadSize(
@@ -291,7 +294,8 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
         Preconditions.checkArgument(
                 StringUtils.isNotBlank(name), "WorkflowDef name cannot be null");
         Preconditions.checkNotNull(version, "Input version cannot be null");
-        Long result = jedisProxy.hdel(nsKey(WORKFLOW_DEF, name), String.valueOf(version));
+        Long result =
+                jedisProxy.hdel(tenantScopedNsKey(WORKFLOW_DEF, name), String.valueOf(version));
         if (!result.equals(1L)) {
             throw new NotFoundException(
                     "Cannot remove the workflow - no such workflow" + " definition: %s version: %d",
@@ -304,7 +308,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
 
         // delete workflow name
         if (optionMaxVersion.isEmpty()) {
-            jedisProxy.srem(nsKey(WORKFLOW_DEF_NAMES), name);
+            jedisProxy.srem(tenantScopedNsKey(WORKFLOW_DEF_NAMES), name);
         }
 
         recordRedisDaoRequests("removeWorkflowDef");
@@ -314,15 +318,12 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     }
 
     public List<String> findAll() {
-        Set<String> wfNames = jedisProxy.smembers(nsKey(WORKFLOW_DEF_NAMES));
+        Set<String> wfNames = jedisProxy.smembers(tenantScopedNsKey(WORKFLOW_DEF_NAMES));
         return new ArrayList<>(wfNames);
     }
 
     @Override
     public List<WorkflowDef> getAllWorkflowDefs() {
-        if (workflowDefCacheEnabled) {
-            return new ArrayList<>(workflowDefCache);
-        }
         return loadAllWorkflowDefsFromDB();
     }
 
@@ -330,10 +331,11 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
         List<WorkflowDef> workflows = new LinkedList<>();
 
         recordRedisDaoRequests("getAllWorkflowDefs");
-        Set<String> wfNames = jedisProxy.smembers(nsKey(WORKFLOW_DEF_NAMES));
+        Set<String> wfNames = jedisProxy.smembers(tenantScopedNsKey(WORKFLOW_DEF_NAMES));
         int size = 0;
         for (String wfName : wfNames) {
-            Map<String, String> workflowDefs = jedisProxy.hgetAll(nsKey(WORKFLOW_DEF, wfName));
+            Map<String, String> workflowDefs =
+                    jedisProxy.hgetAll(tenantScopedNsKey(WORKFLOW_DEF, wfName));
             for (String key : workflowDefs.keySet()) {
                 if (key.equals(LATEST)) {
                     continue;
@@ -350,10 +352,7 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     @Override
     public List<WorkflowDef> getAllWorkflowDefsLatestVersions() {
         recordRedisDaoRequests("getAllWorkflowLatestVersionsDefs");
-        List<WorkflowDef> source =
-                workflowDefCacheEnabled
-                        ? new ArrayList<>(workflowDefCache)
-                        : loadAllWorkflowDefsFromDB();
+        List<WorkflowDef> source = loadAllWorkflowDefsFromDB();
         Map<String, WorkflowDef> latestByName = new HashMap<>();
         for (WorkflowDef def : source) {
             latestByName.merge(
@@ -368,11 +367,11 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     private void _createOrUpdate(WorkflowDef workflowDef) {
         // First set the workflow def
         jedisProxy.hset(
-                nsKey(WORKFLOW_DEF, workflowDef.getName()),
+                tenantScopedNsKey(WORKFLOW_DEF, workflowDef.getName()),
                 String.valueOf(workflowDef.getVersion()),
                 toJson(workflowDef));
 
-        jedisProxy.sadd(nsKey(WORKFLOW_DEF_NAMES), workflowDef.getName());
+        jedisProxy.sadd(tenantScopedNsKey(WORKFLOW_DEF_NAMES), workflowDef.getName());
         recordRedisDaoRequests("storeWorkflowDef", "n/a", workflowDef.getName());
         if (workflowDefCacheEnabled) {
             refreshWorkflowDefs();

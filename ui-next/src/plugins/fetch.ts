@@ -8,8 +8,8 @@ import { MessageContext } from "components/providers/messageContext";
 import { useContext } from "react";
 import { IObject } from "types/common";
 import { getErrorMessage, tryToJson } from "utils/utils";
+import { getActiveTenantIdFromStorage } from "shared/tenantStorage";
 import { useEnv as hardcodeEnv } from "./env";
-
 const { VITE_ENVIRONMENT, VITE_WF_SERVER } = process.env;
 
 export function fetchContextNonHook() {
@@ -33,12 +33,23 @@ export function useFetchContext() {
 
 export async function fetchWithContext(
   path: string,
-  context: IObject,
-  fetchParams: IObject,
+  context: IObject | null | undefined,
+  fetchParams: IObject | null | undefined,
   isText?: boolean,
   throwOnError = true,
 ): Promise<any> {
-  const newParams = { ...fetchParams };
+  // Merge caller params into a fresh object so we never mutate the caller's
+  // header object. Callers may pass null/undefined for context/fetchParams.
+  const callerParams = fetchParams ?? {};
+  const callerHeaders = (callerParams.headers ?? {}) as Record<string, string>;
+  const newHeaders: Record<string, string> = { ...callerHeaders };
+
+  const tenantId = getActiveTenantIdFromStorage();
+  if (tenantId) {
+    newHeaders["X-Tenant-ID"] = tenantId;
+  }
+
+  const newParams = { ...callerParams, headers: newHeaders };
 
   // Need for build version (can't use proxy)
   const newPath = `${

@@ -47,22 +47,23 @@ public class RedisSkillPackageDAO extends BaseDynoDAO implements SkillPackageDAO
 
     @Override
     public void put(String handle, byte[] data) {
-        jedisProxy.hset(nsKey(SKILL_PKG), handle, Base64.getEncoder().encodeToString(data));
+        jedisProxy.hset(
+                tenantScopedNsKey(SKILL_PKG), handle, Base64.getEncoder().encodeToString(data));
     }
 
     @Override
     public byte[] get(String handle) {
-        String encoded = jedisProxy.hget(nsKey(SKILL_PKG), handle);
+        String encoded = jedisProxy.hget(tenantScopedNsKey(SKILL_PKG), handle);
         return encoded == null ? null : Base64.getDecoder().decode(encoded);
     }
 
     @Override
     public boolean exists(String handle) {
-        return Boolean.TRUE.equals(jedisProxy.hexists(nsKey(SKILL_PKG), handle));
+        return Boolean.TRUE.equals(jedisProxy.hexists(tenantScopedNsKey(SKILL_PKG), handle));
     }
 
     @Override
     public void delete(String handle) {
-        jedisProxy.hdel(nsKey(SKILL_PKG), handle);
+        jedisProxy.hdel(tenantScopedNsKey(SKILL_PKG), handle);
     }
 }

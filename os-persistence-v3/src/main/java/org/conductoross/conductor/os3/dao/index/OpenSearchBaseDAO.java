@@ -17,6 +17,7 @@ import java.util.ArrayList;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.os3.dao.query.parser.Expression;
 import org.conductoross.conductor.os3.dao.query.parser.internal.ParserException;
 import org.opensearch.client.opensearch._types.query_dsl.Query;
@@ -78,6 +79,17 @@ abstract class OpenSearchBaseDAO implements IndexDAO {
         }
 
         Query finalFilter = queryFilter; // Make effectively final for lambda
+        Query tenantFilter =
+                Query.of(
+                        q ->
+                                q.term(
+                                        term ->
+                                                term.field("tenantId")
+                                                        .value(
+                                                                value ->
+                                                                        value.stringValue(
+                                                                                TenantContext
+                                                                                        .getTenantId()))));
         return Query.of(
                 q ->
                         q.bool(
@@ -93,6 +105,7 @@ abstract class OpenSearchBaseDAO implements IndexDAO {
                                                                                                 queryString)))));
                                     }
                                     b.must(finalFilter);
+                                    b.filter(tenantFilter);
                                     return b;
                                 }));
     }

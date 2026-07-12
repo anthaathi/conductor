@@ -24,6 +24,9 @@ public interface Constants {
     String TABLE_TASK_DEFS = "task_definitions";
     String TABLE_EVENT_HANDLERS = "event_handlers";
     String TABLE_EVENT_EXECUTIONS = "event_executions";
+    // Tenant-aware tables are created alongside legacy tables; existing tenantless tables are not
+    // mutated automatically and require an operator-managed migration.
+    String TABLE_TENANTS = "tenants";
 
     String WORKFLOW_ID_KEY = "workflow_id";
     String SHARD_ID_KEY = "shard_id";
@@ -46,6 +49,13 @@ public interface Constants {
     String EVENT_HANDLER_KEY = "event_handler";
     String MESSAGE_ID_KEY = "message_id";
     String EVENT_EXECUTION_ID_KEY = "event_execution_id";
+    String TENANTS_KEY = "tenants";
+    String TENANT_ID_KEY = "tenant_id";
+    String TENANT_NAME_KEY = "tenant_name";
+    String TENANT_PAYLOAD_KEY = "tenant_payload";
+    String TABLE_FILE_METADATA = "file_metadata";
+    String FILE_ID_KEY = "file_id";
+    String FILE_JSON_KEY = "json_data";
 
     String ENTITY_TYPE_WORKFLOW = "workflow";
     String ENTITY_TYPE_TASK = "task";

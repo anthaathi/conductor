@@ -17,8 +17,10 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.mysql.dao.MySQLFileMetadataDAO;
 import org.conductoross.conductor.mysql.dao.MySQLSkillMetadataDAO;
 import org.conductoross.conductor.mysql.dao.MySQLSkillPackageDAO;
+import org.conductoross.conductor.mysql.dao.MySQLTenantDAO;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
@@ -49,6 +51,12 @@ import static com.mysql.cj.exceptions.MysqlErrorNumbers.ER_LOCK_DEADLOCK;
 // the 'flyway' and 'flywayInitializer' beans exist before the MySQL DAOs are initialized.
 @Import({DataSourceAutoConfiguration.class, FlywayAutoConfiguration.class})
 public class MySQLConfiguration {
+
+    @Bean
+    @DependsOn({"flyway", "flywayInitializer"})
+    public MySQLTenantDAO mySqlTenantDAO(DataSource dataSource) {
+        return new MySQLTenantDAO(dataSource);
+    }
 
     @Bean
     @DependsOn({"flyway", "flywayInitializer"})
@@ -97,6 +105,15 @@ public class MySQLConfiguration {
             ObjectMapper objectMapper,
             DataSource dataSource) {
         return new MySQLSkillPackageDAO(retryTemplate, objectMapper, dataSource);
+    }
+
+    @Bean
+    @DependsOn({"flyway", "flywayInitializer"})
+    public MySQLFileMetadataDAO mySqlFileMetadataDAO(
+            @Qualifier("mysqlRetryTemplate") RetryTemplate retryTemplate,
+            ObjectMapper objectMapper,
+            DataSource dataSource) {
+        return new MySQLFileMetadataDAO(retryTemplate, objectMapper, dataSource);
     }
 
     @Bean

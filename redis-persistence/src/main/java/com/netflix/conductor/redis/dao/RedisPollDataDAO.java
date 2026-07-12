@@ -49,7 +49,7 @@ public class RedisPollDataDAO extends BaseDynoDAO implements PollDataDAO {
         Preconditions.checkNotNull(taskDefName, "taskDefName name cannot be null");
         PollData pollData = new PollData(taskDefName, domain, workerId, System.currentTimeMillis());
 
-        String key = nsKey(POLL_DATA, pollData.getQueueName());
+        String key = tenantScopedNsKey(POLL_DATA, pollData.getQueueName());
         String field = (domain == null) ? "DEFAULT" : domain;
 
         String payload = toJson(pollData);
@@ -62,7 +62,7 @@ public class RedisPollDataDAO extends BaseDynoDAO implements PollDataDAO {
     public PollData getPollData(String taskDefName, String domain) {
         Preconditions.checkNotNull(taskDefName, "taskDefName name cannot be null");
 
-        String key = nsKey(POLL_DATA, taskDefName);
+        String key = tenantScopedNsKey(POLL_DATA, taskDefName);
         String field = (domain == null) ? "DEFAULT" : domain;
 
         String pollDataJsonString = jedisProxy.hget(key, field);
@@ -81,7 +81,7 @@ public class RedisPollDataDAO extends BaseDynoDAO implements PollDataDAO {
     public List<PollData> getPollData(String taskDefName) {
         Preconditions.checkNotNull(taskDefName, "taskDefName name cannot be null");
 
-        String key = nsKey(POLL_DATA, taskDefName);
+        String key = tenantScopedNsKey(POLL_DATA, taskDefName);
 
         Map<String, String> pMapdata = jedisProxy.hgetAll(key);
         List<PollData> pollData = new ArrayList<>();

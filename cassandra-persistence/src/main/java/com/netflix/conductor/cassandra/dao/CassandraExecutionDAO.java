@@ -42,6 +42,8 @@ import com.google.common.base.Preconditions;
 
 import static com.netflix.conductor.cassandra.util.Constants.*;
 
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
 @Trace
 public class CassandraExecutionDAO extends CassandraBaseDAO
         implements ExecutionDAO, ConcurrentExecutionLimitDAO {
@@ -202,7 +204,9 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                         }
                         session.execute(
                                 updateTaskLookupStatement.bind(
-                                        workflowUUID, toUUID(task.getTaskId(), "Invalid task id")));
+                                        workflowUUID,
+                                        getTenantId(),
+                                        toUUID(task.getTaskId(), "Invalid task id")));
                     });
 
             // update all the tasks in the workflow using batch
@@ -212,6 +216,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                         String taskPayload = toJson(task);
                         batchStatement.add(
                                 insertTaskStatement.bind(
+                                        getTenantId(),
                                         workflowUUID,
                                         DEFAULT_SHARD_ID,
                                         task.getTaskId(),
@@ -225,13 +230,14 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                                 task.getWorkflowType());
                     });
             batchStatement.add(
-                    updateTotalTasksStatement.bind(totalTasks, workflowUUID, DEFAULT_SHARD_ID));
+                    updateTotalTasksStatement.bind(
+                            totalTasks, getTenantId(), workflowUUID, DEFAULT_SHARD_ID));
             session.execute(batchStatement);
 
             // update the total tasks and partitions for the workflow
             session.execute(
                     updateTotalPartitionsStatement.bind(
-                            DEFAULT_TOTAL_PARTITIONS, totalTasks, workflowUUID));
+                            DEFAULT_TOTAL_PARTITIONS, totalTasks, getTenantId(), workflowUUID));
 
             return tasks;
         } catch (DriverException e) {
@@ -254,6 +260,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "updateTask", taskPayload.length(), task.getTaskType(), task.getWorkflowType());
             session.execute(
                     insertTaskStatement.bind(
+                            getTenantId(),
                             UUID.fromString(task.getWorkflowInstanceId()),
                             DEFAULT_SHARD_ID,
                             task.getTaskId(),
@@ -306,7 +313,8 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "selectTaskDefLimit", task.getTaskType(), task.getWorkflowType());
             ResultSet resultSet =
                     session.execute(
-                            selectTasksFromTaskDefLimitStatement.bind(task.getTaskDefName()));
+                            selectTasksFromTaskDefLimitStatement.bind(
+                                    getTenantId(), task.getTaskDefName()));
             List<String> taskIds =
                     resultSet.all().stream()
                             .map(row -> row.getUUID(TASK_ID_KEY).toString())
@@ -357,7 +365,10 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
             ResultSet resultSet =
                     session.execute(
                             selectTaskStatement.bind(
-                                    UUID.fromString(workflowId), DEFAULT_SHARD_ID, taskId));
+                                    getTenantId(),
+                                    UUID.fromString(workflowId),
+                                    DEFAULT_SHARD_ID,
+                                    taskId));
             return Optional.ofNullable(resultSet.one())
                     .map(
                             row -> {
@@ -421,7 +432,13 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "createWorkflow", payload.length(), "n/a", workflow.getWorkflowName());
             session.execute(
                     insertWorkflowStatement.bind(
-                            UUID.fromString(workflow.getWorkflowId()), 1, "", payload, 0, 1));
+                            getTenantId(),
+                            UUID.fromString(workflow.getWorkflowId()),
+                            1,
+                            "",
+                            payload,
+                            0,
+                            1));
 
             workflow.setTasks(tasks);
             return workflow.getWorkflowId();
@@ -445,7 +462,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "updateWorkflow", payload.length(), "n/a", workflow.getWorkflowName());
             session.execute(
                     updateWorkflowStatement.bind(
-                            payload, UUID.fromString(workflow.getWorkflowId())));
+                            payload, getTenantId(), UUID.fromString(workflow.getWorkflowId())));
             workflow.setTasks(tasks);
             return workflow.getWorkflowId();
         } catch (DriverException e) {
@@ -468,7 +485,9 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                 ResultSet resultSet =
                         session.execute(
                                 deleteWorkflowStatement.bind(
-                                        UUID.fromString(workflowId), DEFAULT_SHARD_ID));
+                                        getTenantId(),
+                                        UUID.fromString(workflowId),
+                                        DEFAULT_SHARD_ID));
                 removed = resultSet.wasApplied();
             } catch (DriverException e) {
                 Monitors.error(CLASS_NAME, "removeWorkflow");
@@ -516,7 +535,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                 resultSet =
                         session.execute(
                                 selectWorkflowWithTasksStatement.bind(
-                                        workflowUUID, DEFAULT_SHARD_ID));
+                                        getTenantId(), workflowUUID, DEFAULT_SHARD_ID));
                 List<TaskModel> tasks = new ArrayList<>();
 
                 List<Row> rows = resultSet.all();
@@ -545,7 +564,8 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     workflow.setTasks(tasks);
                 }
             } else {
-                resultSet = session.execute(selectWorkflowStatement.bind(workflowUUID));
+                resultSet =
+                        session.execute(selectWorkflowStatement.bind(getTenantId(), workflowUUID));
                 workflow =
                         Optional.ofNullable(resultSet.one())
                                 .map(
@@ -645,6 +665,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "addEventExecution", jsonPayload.length(), eventExecution.getEvent(), "n/a");
             return session.execute(
                             insertEventExecutionStatement.bind(
+                                    getTenantId(),
                                     eventExecution.getMessageId(),
                                     eventExecution.getName(),
                                     eventExecution.getId(),
@@ -672,6 +693,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     updateEventExecutionStatement.bind(
                             eventExecutionsTTL,
                             jsonPayload,
+                            getTenantId(),
                             eventExecution.getMessageId(),
                             eventExecution.getName(),
                             eventExecution.getId()));
@@ -692,6 +714,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
             recordCassandraDaoEventRequests("removeEventExecution", eventExecution.getEvent());
             session.execute(
                     deleteEventExecutionStatement.bind(
+                            getTenantId(),
                             eventExecution.getMessageId(),
                             eventExecution.getName(),
                             eventExecution.getId()));
@@ -711,7 +734,9 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
             String eventHandlerName, String eventName, String messageId) {
         try {
             return session
-                    .execute(selectEventExecutionsStatement.bind(messageId, eventHandlerName))
+                    .execute(
+                            selectEventExecutionsStatement.bind(
+                                    getTenantId(), messageId, eventHandlerName))
                     .all()
                     .stream()
                     .filter(row -> !row.isNull(PAYLOAD_KEY))
@@ -735,6 +760,7 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
             session.execute(
                     updateTaskDefLimitStatement.bind(
                             UUID.fromString(task.getWorkflowInstanceId()),
+                            getTenantId(),
                             task.getTaskDefName(),
                             UUID.fromString(task.getTaskId())));
         } catch (DriverException e) {
@@ -755,7 +781,9 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     "removeTaskFromLimit", task.getTaskType(), task.getWorkflowType());
             session.execute(
                     deleteTaskDefLimitStatement.bind(
-                            task.getTaskDefName(), UUID.fromString(task.getTaskId())));
+                            getTenantId(),
+                            task.getTaskDefName(),
+                            UUID.fromString(task.getTaskId())));
         } catch (DriverException e) {
             Monitors.error(CLASS_NAME, "removeTaskFromLimit");
             String errorMsg =
@@ -782,12 +810,14 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
             BatchStatement batchStatement = new BatchStatement();
             batchStatement.add(
                     deleteTaskStatement.bind(
+                            getTenantId(),
                             UUID.fromString(task.getWorkflowInstanceId()),
                             DEFAULT_SHARD_ID,
                             task.getTaskId()));
             batchStatement.add(
                     updateTotalTasksStatement.bind(
                             totalTasks - 1,
+                            getTenantId(),
                             UUID.fromString(task.getWorkflowInstanceId()),
                             DEFAULT_SHARD_ID));
             ResultSet resultSet = session.execute(batchStatement);
@@ -812,7 +842,9 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
                     && task.getTaskDefinition().get().concurrencyLimit() > 0) {
                 removeTaskFromLimit(task);
             }
-            session.execute(deleteTaskLookupStatement.bind(UUID.fromString(task.getTaskId())));
+            session.execute(
+                    deleteTaskLookupStatement.bind(
+                            getTenantId(), UUID.fromString(task.getTaskId())));
         } catch (DriverException e) {
             Monitors.error(CLASS_NAME, "removeTaskLookup");
             String errorMsg = String.format("Failed to remove task lookup: %s", task.getTaskId());
@@ -849,7 +881,8 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
     @VisibleForTesting
     WorkflowMetadata getWorkflowMetadata(String workflowId) {
         ResultSet resultSet =
-                session.execute(selectTotalStatement.bind(UUID.fromString(workflowId)));
+                session.execute(
+                        selectTotalStatement.bind(getTenantId(), UUID.fromString(workflowId)));
         recordCassandraDaoRequests("getWorkflowMetadata");
         return Optional.ofNullable(resultSet.one())
                 .map(
@@ -870,7 +903,8 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
     String lookupWorkflowIdFromTaskId(String taskId) {
         UUID taskUUID = toUUID(taskId, "Invalid task id");
         try {
-            ResultSet resultSet = session.execute(selectTaskLookupStatement.bind(taskUUID));
+            ResultSet resultSet =
+                    session.execute(selectTaskLookupStatement.bind(getTenantId(), taskUUID));
             return Optional.ofNullable(resultSet.one())
                     .map(row -> row.getUUID(WORKFLOW_ID_KEY).toString())
                     .orElse(null);

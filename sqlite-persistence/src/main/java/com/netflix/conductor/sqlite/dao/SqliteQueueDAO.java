@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.core.events.queue.Message;
@@ -135,11 +136,15 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
     public List<String> peekFirstIds(String queueName, int count) {
         final String SQL =
                 "SELECT message_id FROM queue_message "
-                        + "WHERE queue_name = ? AND popped = false "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND popped = false "
                         + "ORDER BY deliver_on, priority DESC, created_on LIMIT ?";
         return queryWithTransaction(
                 SQL,
-                q -> q.addParameter(queueName).addParameter(count).executeScalarList(String.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(count)
+                                .executeScalarList(String.class));
     }
 
     @Override
@@ -180,15 +185,62 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
     }
 
     @Override
+    public List<Message> pollMessagesAcrossTenants(String queueName, int count, int timeout) {
+        return getWithRetriedTransactions(
+                connection -> {
+                    String query =
+                            "UPDATE queue_message SET popped = true WHERE rowid IN ("
+                                    + "SELECT rowid FROM queue_message WHERE queue_name = ? "
+                                    + "AND popped = false AND deliver_on <= "
+                                    + "strftime('%Y-%m-%d %H:%M:%f', 'now') "
+                                    + "ORDER BY priority DESC, deliver_on, created_on LIMIT ?"
+                                    + ") RETURNING tenant_id, message_id, priority, payload";
+                    return query(
+                            connection,
+                            query,
+                            parameters ->
+                                    parameters
+                                            .addParameter(queueName)
+                                            .addParameter(count)
+                                            .executeAndFetch(
+                                                    resultSet -> {
+                                                        List<Message> messages = new ArrayList<>();
+                                                        while (resultSet.next()) {
+                                                            Message message = new Message();
+                                                            message.setTenantId(
+                                                                    resultSet.getString(
+                                                                            "tenant_id"));
+                                                            message.setId(
+                                                                    resultSet.getString(
+                                                                            "message_id"));
+                                                            message.setPriority(
+                                                                    resultSet.getInt("priority"));
+                                                            message.setPayload(
+                                                                    resultSet.getString("payload"));
+                                                            messages.add(message);
+                                                        }
+                                                        return messages;
+                                                    }));
+                });
+    }
+
+    @Override
     public void remove(String queueName, String messageId) {
         withTransaction(tx -> removeMessage(tx, queueName, messageId));
     }
 
     @Override
     public int getSize(String queueName) {
-        final String GET_QUEUE_SIZE = "SELECT COUNT(*) FROM queue_message WHERE queue_name = ?";
+        final String GET_QUEUE_SIZE =
+                "SELECT COUNT(*) FROM queue_message WHERE tenant_id = ? AND queue_name = ?";
         return queryWithTransaction(
-                GET_QUEUE_SIZE, q -> ((Long) q.addParameter(queueName).executeCount()).intValue());
+                GET_QUEUE_SIZE,
+                q ->
+                        ((Long)
+                                        q.addParameter(TenantContext.getTenantId())
+                                                .addParameter(queueName)
+                                                .executeCount())
+                                .intValue());
     }
 
     @Override
@@ -201,13 +253,16 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
         long updatedOffsetTimeInSecond = unackTimeout / 1000;
 
         final String UPDATE_UNACK_TIMEOUT =
-                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds') WHERE queue_name = ? AND message_id = ?";
+                "UPDATE queue_message SET offset_time_seconds = ?, "
+                        + "deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds') "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
 
         return queryWithTransaction(
                         UPDATE_UNACK_TIMEOUT,
                         q ->
                                 q.addParameter(updatedOffsetTimeInSecond)
                                         .addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .executeUpdate())
@@ -221,14 +276,17 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
         // Only update when the proposed deliver_on is earlier than what is already set,
         // mirroring the ZADD LT semantics used by the Redis implementation.
         final String UPDATE_UNACK_TIMEOUT_IF_SHORTER =
-                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')"
-                        + " WHERE queue_name = ? AND message_id = ? AND deliver_on > strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')";
+                "UPDATE queue_message SET offset_time_seconds = ?, "
+                        + "deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')"
+                        + " WHERE tenant_id = ? AND queue_name = ? AND message_id = ? "
+                        + "AND deliver_on > strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')";
 
         return queryWithTransaction(
                         UPDATE_UNACK_TIMEOUT_IF_SHORTER,
                         q ->
                                 q.addParameter(updatedOffsetTimeInSecond)
                                         .addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .addParameter(updatedOffsetTimeInSecond)
@@ -238,27 +296,37 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
 
     @Override
     public void flush(String queueName) {
-        final String FLUSH_QUEUE = "DELETE FROM queue_message WHERE queue_name = ?";
-        executeWithTransaction(FLUSH_QUEUE, q -> q.addParameter(queueName).executeDelete());
+        final String FLUSH_QUEUE =
+                "DELETE FROM queue_message WHERE tenant_id = ? AND queue_name = ?";
+        executeWithTransaction(
+                FLUSH_QUEUE,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeDelete());
     }
 
     @Override
     public Map<String, Long> queuesDetail() {
         final String GET_QUEUES_DETAIL =
-                "SELECT queue_name, (SELECT count(*) FROM queue_message WHERE popped = false AND queue_name = q.queue_name) AS size FROM queue q";
+                "SELECT queue_name, (SELECT count(*) FROM queue_message "
+                        + "WHERE tenant_id = ? AND popped = false AND queue_name = q.queue_name) AS size "
+                        + "FROM queue q WHERE q.tenant_id = ?";
         return queryWithTransaction(
                 GET_QUEUES_DETAIL,
                 q ->
-                        q.executeAndFetch(
-                                rs -> {
-                                    Map<String, Long> detail = Maps.newHashMap();
-                                    while (rs.next()) {
-                                        String queueName = rs.getString("queue_name");
-                                        Long size = rs.getLong("size");
-                                        detail.put(queueName, size);
-                                    }
-                                    return detail;
-                                }));
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(
+                                        rs -> {
+                                            Map<String, Long> detail = Maps.newHashMap();
+                                            while (rs.next()) {
+                                                String queueName = rs.getString("queue_name");
+                                                Long size = rs.getLong("size");
+                                                detail.put(queueName, size);
+                                            }
+                                            return detail;
+                                        }));
     }
 
     @Override
@@ -266,38 +334,42 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
         // @formatter:off
         final String GET_QUEUES_DETAIL_VERBOSE =
                 "SELECT queue_name, \n"
-                        + "       (SELECT count(*) FROM queue_message WHERE popped = false AND queue_name = q.queue_name) AS size,\n"
-                        + "       (SELECT count(*) FROM queue_message WHERE popped = true AND queue_name = q.queue_name) AS uacked \n"
-                        + "FROM queue q";
+                        + "       (SELECT count(*) FROM queue_message WHERE tenant_id = ? AND popped = false AND queue_name = q.queue_name) AS size,\n"
+                        + "       (SELECT count(*) FROM queue_message WHERE tenant_id = ? AND popped = true AND queue_name = q.queue_name) AS uacked \n"
+                        + "FROM queue q WHERE q.tenant_id = ?";
         // @formatter:on
 
         return queryWithTransaction(
                 GET_QUEUES_DETAIL_VERBOSE,
                 q ->
-                        q.executeAndFetch(
-                                rs -> {
-                                    Map<String, Map<String, Map<String, Long>>> result =
-                                            Maps.newHashMap();
-                                    while (rs.next()) {
-                                        String queueName = rs.getString("queue_name");
-                                        Long size = rs.getLong("size");
-                                        Long queueUnacked = rs.getLong("uacked");
-                                        result.put(
-                                                queueName,
-                                                ImmutableMap.of(
-                                                        "a",
-                                                        ImmutableMap
-                                                                .of( // sharding not implemented,
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(
+                                        rs -> {
+                                            Map<String, Map<String, Map<String, Long>>> result =
+                                                    Maps.newHashMap();
+                                            while (rs.next()) {
+                                                String queueName = rs.getString("queue_name");
+                                                Long size = rs.getLong("size");
+                                                Long queueUnacked = rs.getLong("uacked");
+                                                result.put(
+                                                        queueName,
+                                                        ImmutableMap.of(
+                                                                "a",
+                                                                ImmutableMap.of( // sharding not
+                                                                        // implemented,
                                                                         // returning only
-                                                                        // one shard with all the
+                                                                        // one shard with
+                                                                        // all the
                                                                         // info
                                                                         "size",
                                                                         size,
                                                                         "uacked",
                                                                         queueUnacked)));
-                                    }
-                                    return result;
-                                }));
+                                            }
+                                            return result;
+                                        }));
     }
 
     public void processAllUnacks() {
@@ -375,22 +447,30 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
     @Override
     public void processUnacks(String queueName) {
         final String PROCESS_UNACKS =
-                "UPDATE queue_message SET popped = false WHERE queue_name = ? AND popped = true AND strftime('%Y-%m-%d %H:%M:%f', 'now', '-60 seconds') > deliver_on";
-        executeWithTransaction(PROCESS_UNACKS, q -> q.addParameter(queueName).executeUpdate());
+                "UPDATE queue_message SET popped = false WHERE tenant_id = ? AND queue_name = ? "
+                        + "AND popped = true AND strftime('%Y-%m-%d %H:%M:%f', 'now', '-60 seconds') > deliver_on";
+        executeWithTransaction(
+                PROCESS_UNACKS,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeUpdate());
     }
 
     @Override
     public boolean resetOffsetTime(String queueName, String id) {
         long offsetTimeInSecond = 0; // Reset to 0
         final String SET_OFFSET_TIME =
-                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds') "
-                        + "WHERE queue_name = ? AND message_id = ?";
+                "UPDATE queue_message SET offset_time_seconds = ?, "
+                        + "deliver_on = strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds') "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
 
         return queryWithTransaction(
                 SET_OFFSET_TIME,
                 q ->
                         q.addParameter(offsetTimeInSecond)
                                         .addParameter(offsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(id)
                                         .executeUpdate()
@@ -399,11 +479,16 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
 
     private boolean existsMessage(Connection connection, String queueName, String messageId) {
         final String EXISTS_MESSAGE =
-                "SELECT EXISTS(SELECT 1 FROM queue_message WHERE queue_name = ? AND message_id = ?)";
+                "SELECT EXISTS(SELECT 1 FROM queue_message "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?)";
         return query(
                 connection,
                 EXISTS_MESSAGE,
-                q -> q.addParameter(queueName).addParameter(messageId).exists());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(messageId)
+                                .exists());
     }
 
     private void pushMessage(
@@ -417,7 +502,9 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
         createQueueIfNotExists(connection, queueName);
 
         String UPDATE_MESSAGE =
-                "UPDATE queue_message SET payload=?, deliver_on=strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds'), popped=false WHERE queue_name = ? AND message_id = ?";
+                "UPDATE queue_message SET payload=?, "
+                        + "deliver_on=strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds'), "
+                        + "popped=false WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
         int rowsUpdated =
                 query(
                         connection,
@@ -425,18 +512,24 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
                         q ->
                                 q.addParameter(payload)
                                         .addParameter(offsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .executeUpdate());
 
         if (rowsUpdated == 0) {
             String PUSH_MESSAGE =
-                    "INSERT INTO queue_message (deliver_on, queue_name, message_id, priority, offset_time_seconds, payload) VALUES (strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds'), ?,?,?,?,?) ON CONFLICT (queue_name,message_id) DO UPDATE SET payload=excluded.payload, deliver_on=excluded.deliver_on, popped=false";
+                    "INSERT INTO queue_message "
+                            + "(tenant_id, deliver_on, queue_name, message_id, priority, offset_time_seconds, payload) "
+                            + "VALUES (?, strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds'), ?,?,?,?,?) "
+                            + "ON CONFLICT (tenant_id,queue_name,message_id) DO UPDATE SET "
+                            + "payload=excluded.payload, deliver_on=excluded.deliver_on, popped=false";
             execute(
                     connection,
                     PUSH_MESSAGE,
                     q ->
-                            q.addParameter(offsetTimeInSecond)
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(offsetTimeInSecond)
                                     .addParameter(queueName)
                                     .addParameter(messageId)
                                     .addParameter(priority)
@@ -448,19 +541,25 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
 
     private boolean removeMessage(Connection connection, String queueName, String messageId) {
         final String REMOVE_MESSAGE =
-                "DELETE FROM queue_message WHERE queue_name = ? AND message_id = ?";
+                "DELETE FROM queue_message WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
         return query(
                 connection,
                 REMOVE_MESSAGE,
-                q -> q.addParameter(queueName).addParameter(messageId).executeDelete());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(messageId)
+                                .executeDelete());
     }
 
     private List<Message> popMessages(
             Connection connection, String queueName, int count, int timeout) {
 
         String POP_QUERY =
-                "UPDATE queue_message SET popped = true WHERE message_id IN ("
-                        + "SELECT message_id FROM queue_message WHERE queue_name = ? AND popped = false AND "
+                "UPDATE queue_message SET popped = true "
+                        + "WHERE tenant_id = ? AND message_id IN ("
+                        + "SELECT message_id FROM queue_message "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND popped = false AND "
                         + "deliver_on <= strftime('%Y-%m-%d %H:%M:%f', 'now') "
                         + "ORDER BY priority DESC, deliver_on, created_on LIMIT ?"
                         + ") RETURNING message_id, priority, payload";
@@ -469,7 +568,9 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
                 connection,
                 POP_QUERY,
                 p ->
-                        p.addParameter(queueName)
+                        p.addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
                                 .addParameter(count)
                                 .executeAndFetch(
                                         rs -> {
@@ -479,6 +580,7 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
                                                 m.setId(rs.getString("message_id"));
                                                 m.setPriority(rs.getInt("priority"));
                                                 m.setPayload(rs.getString("payload"));
+                                                m.setTenantId(TenantContext.getTenantId());
                                                 results.add(m);
                                             }
                                             return results;
@@ -492,12 +594,27 @@ public class SqliteQueueDAO extends SqliteBaseDAO implements QueueDAO {
 
     private void createQueueIfNotExists(Connection connection, String queueName) {
         logger.trace("Creating new queue '{}'", queueName);
-        final String EXISTS_QUEUE = "SELECT EXISTS(SELECT 1 FROM queue WHERE queue_name = ?)";
-        boolean exists = query(connection, EXISTS_QUEUE, q -> q.addParameter(queueName).exists());
+        final String EXISTS_QUEUE =
+                "SELECT EXISTS(SELECT 1 FROM queue WHERE tenant_id = ? AND queue_name = ?)";
+        boolean exists =
+                query(
+                        connection,
+                        EXISTS_QUEUE,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(queueName)
+                                        .exists());
         if (!exists) {
             final String CREATE_QUEUE =
-                    "INSERT INTO queue (queue_name) VALUES (?) ON CONFLICT (queue_name) DO NOTHING";
-            execute(connection, CREATE_QUEUE, q -> q.addParameter(queueName).executeUpdate());
+                    "INSERT INTO queue (tenant_id, queue_name) VALUES (?, ?) "
+                            + "ON CONFLICT (tenant_id, queue_name) DO NOTHING";
+            execute(
+                    connection,
+                    CREATE_QUEUE,
+                    q ->
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(queueName)
+                                    .executeUpdate());
         }
     }
 

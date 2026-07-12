@@ -3,6 +3,10 @@
     "settings": {},
     "mappings": {
       "properties": {
+        "tenantId": {
+          "type": "keyword",
+          "index": true
+        },
         "action": {
           "type": "keyword",
           "index": true

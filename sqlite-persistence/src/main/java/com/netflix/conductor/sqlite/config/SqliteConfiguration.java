@@ -22,6 +22,7 @@ import javax.sql.DataSource;
 import org.conductoross.conductor.sqlite.dao.SqliteFileMetadataDAO;
 import org.conductoross.conductor.sqlite.dao.SqliteSkillMetadataDAO;
 import org.conductoross.conductor.sqlite.dao.SqliteSkillPackageDAO;
+import org.conductoross.conductor.sqlite.dao.SqliteTenantDAO;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -104,6 +105,12 @@ public class SqliteConfiguration {
                         .cleanDisabled(false);
 
         return new Flyway(config);
+    }
+
+    @Bean
+    @DependsOn("flywayForPrimaryDb")
+    public SqliteTenantDAO sqliteTenantDAO() {
+        return new SqliteTenantDAO(dataSource);
     }
 
     @Bean

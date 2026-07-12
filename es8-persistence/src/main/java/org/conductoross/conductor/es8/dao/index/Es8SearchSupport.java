@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.es8.dao.query.parser.Expression;
 import org.conductoross.conductor.es8.dao.query.parser.internal.ParserException;
 
@@ -49,19 +50,26 @@ class Es8SearchSupport {
     }
 
     Query boolQueryBuilder(String expression, String queryString) throws ParserException {
-        Query queryBuilder = Query.of(q -> q.matchAll(m -> m));
+        Query structuredQuery = Query.of(q -> q.matchAll(m -> m));
         if (StringUtils.isNotEmpty(expression)) {
             Expression exp = Expression.fromString(expression);
-            queryBuilder = exp.getFilterBuilder();
+            structuredQuery = exp.getFilterBuilder();
         }
 
+        Query tenantQuery =
+                Query.of(
+                        q ->
+                                q.term(
+                                        term ->
+                                                term.field("tenantId")
+                                                        .value(TenantContext.getTenantId())));
+        Query baseQuery = structuredQuery;
         if (StringUtils.isBlank(queryString) || "*".equals(queryString.trim())) {
-            return queryBuilder;
+            return Query.of(q -> q.bool(b -> b.must(baseQuery).filter(tenantQuery)));
         }
 
         Query stringQuery = Query.of(q -> q.simpleQueryString(qs -> qs.query(queryString)));
-        Query baseQuery = queryBuilder;
-        return Query.of(q -> q.bool(b -> b.must(stringQuery).must(baseQuery)));
+        return Query.of(q -> q.bool(b -> b.must(stringQuery).must(baseQuery).filter(tenantQuery)));
     }
 
     <T> SearchResult<T> searchObjectsViaExpression(
@@ -116,7 +124,9 @@ class Es8SearchSupport {
                         },
                         Void.class);
         List<String> result =
-                response.hits().hits().stream().map(hit -> hit.id()).collect(Collectors.toList());
+                response.hits().hits().stream()
+                        .map(hit -> entityIdFromDocumentId(hit.id()))
+                        .collect(Collectors.toList());
         long count = totalHits(response);
         return new SearchResult<>(count, result);
     }
@@ -255,7 +265,7 @@ class Es8SearchSupport {
         if (idOnly) {
             result =
                     response.hits().hits().stream()
-                            .map(hit -> clazz.cast(hit.id()))
+                            .map(hit -> clazz.cast(entityIdFromDocumentId(hit.id())))
                             .collect(Collectors.toList());
         } else {
             result =
@@ -288,6 +298,13 @@ class Es8SearchSupport {
             options.add(SortOptions.of(s -> s.field(f -> f.field(sortField).order(sortOrder))));
         }
         return options;
+    }
+
+    private static String entityIdFromDocumentId(String documentId) {
+        String tenantPrefix = TenantContext.getTenantId() + '\0';
+        return documentId.startsWith(tenantPrefix)
+                ? documentId.substring(tenantPrefix.length())
+                : documentId;
     }
 
     private long totalHits(SearchResponse<?> response) {

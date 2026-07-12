@@ -18,6 +18,7 @@ import java.util.*;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.workflow.StartWorkflowRequest;
@@ -38,7 +39,9 @@ import io.orkes.conductor.scheduler.model.WorkflowScheduleExecutionModel;
  * <p>Extends {@link MySQLBaseDAO} for connection/transaction management. Archival execution records
  * are stored in the {@code workflow_scheduled_executions} table with individual columns for
  * efficient querying. Uses MySQL-compatible SQL syntax. Managed by Flyway ({@code
- * db/migration_scheduler_mysql}).
+ * db/migration_scheduler_mysql}). Every read/write is scoped to the current {@link TenantContext};
+ * the background {@link #cleanupOldRecords} prunes per {@code (tenant_id, schedule_name)} so
+ * tenants never share a pruning window.
  */
 public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements SchedulerArchivalDAO {
 
@@ -59,10 +62,10 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
         Monitors.recordDaoRequests(DAO_NAME, "saveArchivalRecord", "n/a", "n/a");
         String sql =
                 "INSERT INTO workflow_scheduled_executions"
-                        + " (execution_id, schedule_name, workflow_name, workflow_id,"
+                        + " (tenant_id, execution_id, schedule_name, workflow_name, workflow_id,"
                         + "  reason, stack_trace, state, scheduled_time, execution_time,"
                         + "  start_workflow_request)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                         + " ON DUPLICATE KEY UPDATE"
                         + "    schedule_name          = VALUES(schedule_name),"
                         + "    workflow_name          = VALUES(workflow_name),"
@@ -76,7 +79,8 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
         executeWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(model.getExecutionId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(model.getExecutionId())
                                 .addParameter(model.getScheduleName())
                                 .addParameter(model.getWorkflowName())
                                 .addParameter(model.getWorkflowId())
@@ -103,8 +107,9 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
     public SearchResult<String> searchScheduledExecutions(
             String query, String freeText, int start, int count, List<String> sort) {
         Monitors.recordDaoRequests(DAO_NAME, "searchScheduledExecutions", "n/a", "n/a");
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
 
         SchedulerSearchQuery parsed = SchedulerSearchQuery.parse(query);
         if (parsed.hasScheduleNames()) {
@@ -186,13 +191,14 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
         String sql =
                 "SELECT "
                         + SELECT_COLUMNS
-                        + " FROM workflow_scheduled_executions WHERE execution_id IN ("
+                        + " FROM workflow_scheduled_executions WHERE tenant_id = ? AND execution_id IN ("
                         + placeholders
                         + ")";
         List<WorkflowScheduleExecutionModel> list =
                 queryWithTransaction(
                         sql,
                         q -> {
+                            q.addParameter(TenantContext.getTenantId());
                             for (String id : executionIds) {
                                 q.addParameter(id);
                             }
@@ -211,40 +217,61 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
         String sql =
                 "SELECT "
                         + SELECT_COLUMNS
-                        + " FROM workflow_scheduled_executions WHERE execution_id = ?";
+                        + " FROM workflow_scheduled_executions WHERE tenant_id = ? AND execution_id = ?";
         return queryWithTransaction(
                 sql,
                 q -> {
+                    q.addParameter(TenantContext.getTenantId());
                     q.addParameter(executionId);
                     List<WorkflowScheduleExecutionModel> list = q.executeAndFetch(this::mapRows);
                     return list.isEmpty() ? null : list.get(0);
                 });
     }
 
+    /**
+     * Prunes archival history per {@code (tenant_id, schedule_name)} so two tenants sharing a
+     * schedule name never share a pruning window or row budget. This is a cross-tenant maintenance
+     * operation: it runs on a background thread with no request-scoped {@link TenantContext} and
+     * must consider every tenant's rows.
+     */
     @Override
     public void cleanupOldRecords(int archivalMaxRecords, int archivalMaxRecordThreshold) {
         Monitors.recordDaoRequests(DAO_NAME, "cleanupOldRecords", "n/a", "n/a");
         String schedSql =
-                "SELECT schedule_name FROM workflow_scheduled_executions"
-                        + " GROUP BY schedule_name HAVING COUNT(*) > ?";
-        List<String> scheduleNames =
+                "SELECT tenant_id, schedule_name FROM workflow_scheduled_executions"
+                        + " GROUP BY tenant_id, schedule_name HAVING COUNT(*) > ?";
+        List<Object[]> scheduleKeys =
                 queryWithTransaction(
                         schedSql,
                         q ->
                                 q.addParameter(archivalMaxRecordThreshold)
-                                        .executeScalarList(String.class));
+                                        .executeAndFetch(
+                                                rs -> {
+                                                    List<Object[]> keys = new ArrayList<>();
+                                                    while (rs.next()) {
+                                                        keys.add(
+                                                                new Object[] {
+                                                                    rs.getString("tenant_id"),
+                                                                    rs.getString("schedule_name")
+                                                                });
+                                                    }
+                                                    return keys;
+                                                }));
 
-        for (String scheduleName : scheduleNames) {
+        for (Object[] key : scheduleKeys) {
+            String tenantId = (String) key[0];
+            String scheduleName = (String) key[1];
             // MySQL doesn't support OFFSET in subqueries; get IDs to keep first
             String keepSql =
                     "SELECT execution_id FROM workflow_scheduled_executions"
-                            + " WHERE schedule_name = ?"
+                            + " WHERE tenant_id = ? AND schedule_name = ?"
                             + " ORDER BY scheduled_time DESC LIMIT ?";
             List<String> keepIds =
                     queryWithTransaction(
                             keepSql,
                             q ->
-                                    q.addParameter(scheduleName)
+                                    q.addParameter(tenantId)
+                                            .addParameter(scheduleName)
                                             .addParameter(archivalMaxRecords)
                                             .executeScalarList(String.class));
 
@@ -255,12 +282,13 @@ public class MySQLSchedulerArchivalDAO extends MySQLBaseDAO implements Scheduler
             String placeholders = Query.generateInBindings(keepIds.size());
             String deleteSql =
                     "DELETE FROM workflow_scheduled_executions"
-                            + " WHERE schedule_name = ? AND execution_id NOT IN ("
+                            + " WHERE tenant_id = ? AND schedule_name = ? AND execution_id NOT IN ("
                             + placeholders
                             + ")";
             executeWithTransaction(
                     deleteSql,
                     q -> {
+                        q.addParameter(tenantId);
                         q.addParameter(scheduleName);
                         for (String id : keepIds) {
                             q.addParameter(id);

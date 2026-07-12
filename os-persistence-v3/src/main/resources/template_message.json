@@ -7,6 +7,10 @@
     },
     "mappings": {
       "properties": {
+        "tenantId": {
+          "type": "keyword",
+          "index": true
+        },
         "created": {
           "type": "long"
         },

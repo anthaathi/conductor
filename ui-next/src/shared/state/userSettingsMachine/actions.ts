@@ -4,7 +4,9 @@ import {
   SetFirstWorkflowExecutedEvent,
   AddDismissedMessageEvent,
   SetDismissAllMessagesEvent,
+  SetActiveTenantEvent,
 } from "./types";
+import { DEFAULT_TENANT_ID } from "shared/tenantStorage";
 
 export const hydrateFromStorage = assign<
   UserSettingsMachineContext,
@@ -19,6 +21,8 @@ export const hydrateFromStorage = assign<
     dismissAllMessages:
       loadedData.dismissAllMessages ?? context.dismissAllMessages,
     isShowingConfettiThisSession: false,
+    activeTenantId:
+      loadedData.activeTenantId ?? context.activeTenantId,
   };
 });
 
@@ -50,4 +54,12 @@ export const persistDismissAllMessages = assign<
   SetDismissAllMessagesEvent
 >({
   dismissAllMessages: (_, event) => event.value,
+});
+
+export const persistActiveTenantId = assign<
+  UserSettingsMachineContext,
+  SetActiveTenantEvent
+>({
+  activeTenantId: (_, event) =>
+    event.tenantId?.trim() || DEFAULT_TENANT_ID,
 });

@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.events.EventExecution;
@@ -70,15 +71,16 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     public List<TaskModel> getPendingTasksByWorkflow(String taskDefName, String workflowId) {
         // @formatter:off
         String GET_IN_PROGRESS_TASKS_FOR_WORKFLOW =
-                "SELECT json_data FROM task_in_progress tip "
-                        + "INNER JOIN task t ON t.task_id = tip.task_id "
-                        + "WHERE task_def_name = ? AND workflow_id = ?";
+                "SELECT t.json_data FROM task_in_progress tip "
+                        + "INNER JOIN task t ON t.task_id = tip.task_id AND t.tenant_id = tip.tenant_id "
+                        + "WHERE tip.tenant_id = ? AND task_def_name = ? AND workflow_id = ?";
         // @formatter:on
 
         return queryWithTransaction(
                 GET_IN_PROGRESS_TASKS_FOR_WORKFLOW,
                 q ->
-                        q.addParameter(taskDefName)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskDefName)
                                 .addParameter(workflowId)
                                 .executeAndFetch(TaskModel.class));
     }
@@ -251,9 +253,13 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     @Override
     public TaskModel getTask(String taskId) {
-        String GET_TASK = "SELECT json_data FROM task WHERE task_id = ?";
+        String GET_TASK = "SELECT json_data FROM task WHERE tenant_id = ? AND task_id = ?";
         return queryWithTransaction(
-                GET_TASK, q -> q.addParameter(taskId).executeAndFetchFirst(TaskModel.class));
+                GET_TASK,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskId)
+                                .executeAndFetchFirst(TaskModel.class));
     }
 
     @Override
@@ -269,20 +275,23 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
         Preconditions.checkNotNull(taskName, "task name cannot be null");
         // @formatter:off
         String GET_IN_PROGRESS_TASKS_FOR_TYPE =
-                "SELECT json_data FROM task_in_progress tip "
-                        + "INNER JOIN task t ON t.task_id = tip.task_id "
-                        + "WHERE task_def_name = ?";
+                "SELECT t.json_data FROM task_in_progress tip "
+                        + "INNER JOIN task t ON t.task_id = tip.task_id AND t.tenant_id = tip.tenant_id "
+                        + "WHERE tip.tenant_id = ? AND task_def_name = ?";
         // @formatter:on
 
         return queryWithTransaction(
                 GET_IN_PROGRESS_TASKS_FOR_TYPE,
-                q -> q.addParameter(taskName).executeAndFetch(TaskModel.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskName)
+                                .executeAndFetch(TaskModel.class));
     }
 
     @Override
     public List<TaskModel> getTasksForWorkflow(String workflowId) {
         String GET_TASKS_FOR_WORKFLOW =
-                "SELECT task_id FROM workflow_to_task WHERE workflow_id = ?";
+                "SELECT task_id FROM workflow_to_task WHERE tenant_id = ? AND workflow_id = ?";
         return getWithRetriedTransactions(
                 tx ->
                         query(
@@ -290,7 +299,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                                 GET_TASKS_FOR_WORKFLOW,
                                 q -> {
                                     List<String> taskIds =
-                                            q.addParameter(workflowId)
+                                            q.addParameter(TenantContext.getTenantId())
+                                                    .addParameter(workflowId)
                                                     .executeScalarList(String.class);
                                     return getTasks(tx, taskIds);
                                 }));
@@ -371,11 +381,14 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     public List<String> getRunningWorkflowIds(String workflowName, int version) {
         Preconditions.checkNotNull(workflowName, "workflowName cannot be null");
         String GET_PENDING_WORKFLOW_IDS =
-                "SELECT workflow_id FROM workflow_pending WHERE workflow_type = ?";
+                "SELECT workflow_id FROM workflow_pending WHERE tenant_id = ? AND workflow_type = ?";
 
         return queryWithTransaction(
                 GET_PENDING_WORKFLOW_IDS,
-                q -> q.addParameter(workflowName).executeScalarList(String.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowName)
+                                .executeScalarList(String.class));
     }
 
     /**
@@ -396,19 +409,27 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     public long getPendingWorkflowCount(String workflowName) {
         Preconditions.checkNotNull(workflowName, "workflowName cannot be null");
         String GET_PENDING_WORKFLOW_COUNT =
-                "SELECT COUNT(*) FROM workflow_pending WHERE workflow_type = ?";
+                "SELECT COUNT(*) FROM workflow_pending WHERE tenant_id = ? AND workflow_type = ?";
 
         return queryWithTransaction(
-                GET_PENDING_WORKFLOW_COUNT, q -> q.addParameter(workflowName).executeCount());
+                GET_PENDING_WORKFLOW_COUNT,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowName)
+                                .executeCount());
     }
 
     @Override
     public long getInProgressTaskCount(String taskDefName) {
         String GET_IN_PROGRESS_TASK_COUNT =
-                "SELECT COUNT(*) FROM task_in_progress WHERE task_def_name = ? AND in_progress_status = true";
+                "SELECT COUNT(*) FROM task_in_progress WHERE tenant_id = ? AND task_def_name = ? AND in_progress_status = true";
 
         return queryWithTransaction(
-                GET_IN_PROGRESS_TASK_COUNT, q -> q.addParameter(taskDefName).executeCount());
+                GET_IN_PROGRESS_TASK_COUNT,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(taskDefName)
+                                .executeCount());
     }
 
     @Override
@@ -425,7 +446,7 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                     // @formatter:off
                     String GET_ALL_WORKFLOWS_FOR_WORKFLOW_DEF =
                             "SELECT workflow_id FROM workflow_def_to_workflow "
-                                    + "WHERE workflow_def = ? AND date_str BETWEEN ? AND ?";
+                                    + "WHERE tenant_id = ? AND workflow_def = ? AND date_str BETWEEN ? AND ?";
                     // @formatter:on
 
                     List<String> workflowIds =
@@ -433,7 +454,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                                     tx,
                                     GET_ALL_WORKFLOWS_FOR_WORKFLOW_DEF,
                                     q ->
-                                            q.addParameter(workflowName)
+                                            q.addParameter(TenantContext.getTenantId())
+                                                    .addParameter(workflowName)
                                                     .addParameter(dateStr(startTime))
                                                     .addParameter(dateStr(endTime))
                                                     .executeScalarList(String.class));
@@ -463,12 +485,15 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
             String workflowName, String correlationId, boolean includeTasks) {
         Preconditions.checkNotNull(correlationId, "correlationId cannot be null");
         String GET_WORKFLOWS_BY_CORRELATION_ID =
-                "SELECT w.json_data FROM workflow w left join workflow_def_to_workflow wd on w.workflow_id = wd.workflow_id  WHERE w.correlation_id = ? and wd.workflow_def = ?";
+                "SELECT w.json_data FROM workflow w "
+                        + "left join workflow_def_to_workflow wd on w.workflow_id = wd.workflow_id and w.tenant_id = wd.tenant_id "
+                        + "WHERE w.tenant_id = ? and w.correlation_id = ? and wd.workflow_def = ?";
 
         return queryWithTransaction(
                 GET_WORKFLOWS_BY_CORRELATION_ID,
                 q ->
-                        q.addParameter(correlationId)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(correlationId)
                                 .addParameter(workflowName)
                                 .executeAndFetch(WorkflowModel.class));
     }
@@ -570,8 +595,14 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
             boolean previousAutoCommitMode = tx.getAutoCommit();
             tx.setAutoCommit(true);
             try {
-                String GET_ALL_POLL_DATA = "SELECT json_data FROM poll_data ORDER BY queue_name";
-                return query(tx, GET_ALL_POLL_DATA, q -> q.executeAndFetch(PollData.class));
+                String GET_ALL_POLL_DATA =
+                        "SELECT json_data FROM poll_data WHERE tenant_id = ? ORDER BY queue_name";
+                return query(
+                        tx,
+                        GET_ALL_POLL_DATA,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .executeAndFetch(PollData.class));
             } catch (Throwable th) {
                 throw new NonTransientException(th.getMessage(), th);
             } finally {
@@ -591,13 +622,16 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
         // on taskIds.size()
         final String GET_TASKS_FOR_IDS =
                 String.format(
-                        "SELECT json_data FROM task WHERE task_id IN (%s) AND json_data IS NOT NULL",
+                        "SELECT json_data FROM task WHERE tenant_id = ? AND task_id IN (%s) AND json_data IS NOT NULL",
                         Query.generateInBindings(taskIds.size()));
 
         return query(
                 connection,
                 GET_TASKS_FOR_IDS,
-                q -> q.addParameters(taskIds).executeAndFetch(TaskModel.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameters(taskIds)
+                                .executeAndFetch(TaskModel.class));
     }
 
     private String insertOrUpdateWorkflow(WorkflowModel workflow, boolean update) {
@@ -650,23 +684,28 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     }
 
     private WorkflowModel readWorkflow(Connection connection, String workflowId) {
-        String GET_WORKFLOW = "SELECT json_data FROM workflow WHERE workflow_id = ?";
+        String GET_WORKFLOW =
+                "SELECT json_data FROM workflow WHERE tenant_id = ? AND workflow_id = ?";
 
         return query(
                 connection,
                 GET_WORKFLOW,
-                q -> q.addParameter(workflowId).executeAndFetchFirst(WorkflowModel.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowId)
+                                .executeAndFetchFirst(WorkflowModel.class));
     }
 
     private void addWorkflow(Connection connection, WorkflowModel workflow) {
         String INSERT_WORKFLOW =
-                "INSERT INTO workflow (workflow_id, correlation_id, json_data) VALUES (?, ?, ?)";
+                "INSERT INTO workflow (tenant_id, workflow_id, correlation_id, json_data) VALUES (?, ?, ?, ?)";
 
         execute(
                 connection,
                 INSERT_WORKFLOW,
                 q ->
-                        q.addParameter(workflow.getWorkflowId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflow.getWorkflowId())
                                 .addParameter(workflow.getCorrelationId())
                                 .addJsonParameter(workflow)
                                 .executeUpdate());
@@ -674,53 +713,73 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private void updateWorkflow(Connection connection, WorkflowModel workflow) {
         String UPDATE_WORKFLOW =
-                "UPDATE workflow SET json_data = ?, modified_on = CURRENT_TIMESTAMP WHERE workflow_id = ?";
+                "UPDATE workflow SET json_data = ?, modified_on = CURRENT_TIMESTAMP "
+                        + "WHERE tenant_id = ? AND workflow_id = ?";
 
         execute(
                 connection,
                 UPDATE_WORKFLOW,
                 q ->
                         q.addJsonParameter(workflow)
+                                .addParameter(TenantContext.getTenantId())
                                 .addParameter(workflow.getWorkflowId())
                                 .executeUpdate());
     }
 
     private void removeWorkflow(Connection connection, String workflowId) {
-        String REMOVE_WORKFLOW = "DELETE FROM workflow WHERE workflow_id = ?";
-        execute(connection, REMOVE_WORKFLOW, q -> q.addParameter(workflowId).executeDelete());
+        String REMOVE_WORKFLOW = "DELETE FROM workflow WHERE tenant_id = ? AND workflow_id = ?";
+        execute(
+                connection,
+                REMOVE_WORKFLOW,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowId)
+                                .executeDelete());
     }
 
     private void addPendingWorkflow(Connection connection, String workflowType, String workflowId) {
 
         String EXISTS_PENDING_WORKFLOW =
-                "SELECT EXISTS(SELECT 1 FROM workflow_pending WHERE workflow_type = ? AND workflow_id = ?)";
+                "SELECT EXISTS(SELECT 1 FROM workflow_pending WHERE tenant_id = ? AND workflow_type = ? AND workflow_id = ?)";
 
         boolean exists =
                 query(
                         connection,
                         EXISTS_PENDING_WORKFLOW,
-                        q -> q.addParameter(workflowType).addParameter(workflowId).exists());
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(workflowType)
+                                        .addParameter(workflowId)
+                                        .exists());
 
         if (!exists) {
             String INSERT_PENDING_WORKFLOW =
-                    "INSERT IGNORE INTO workflow_pending (workflow_type, workflow_id) VALUES (?, ?)";
+                    "INSERT IGNORE INTO workflow_pending (tenant_id, workflow_type, workflow_id) VALUES (?, ?, ?)";
 
             execute(
                     connection,
                     INSERT_PENDING_WORKFLOW,
-                    q -> q.addParameter(workflowType).addParameter(workflowId).executeUpdate());
+                    q ->
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(workflowType)
+                                    .addParameter(workflowId)
+                                    .executeUpdate());
         }
     }
 
     private void removePendingWorkflow(
             Connection connection, String workflowType, String workflowId) {
         String REMOVE_PENDING_WORKFLOW =
-                "DELETE FROM workflow_pending WHERE workflow_type = ? AND workflow_id = ?";
+                "DELETE FROM workflow_pending WHERE tenant_id = ? AND workflow_type = ? AND workflow_id = ?";
 
         execute(
                 connection,
                 REMOVE_PENDING_WORKFLOW,
-                q -> q.addParameter(workflowType).addParameter(workflowId).executeDelete());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowType)
+                                .addParameter(workflowId)
+                                .executeDelete());
     }
 
     private void insertOrUpdateTaskData(Connection connection, TaskModel task) {
@@ -729,54 +788,67 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
          * is that if we try the INSERT first, the sequence will be increased even if the ON DUPLICATE KEY happens.
          */
         String UPDATE_TASK =
-                "UPDATE task SET json_data=?, modified_on=CURRENT_TIMESTAMP WHERE task_id=?";
+                "UPDATE task SET json_data=?, modified_on=CURRENT_TIMESTAMP WHERE tenant_id=? AND task_id=?";
         int rowsUpdated =
                 query(
                         connection,
                         UPDATE_TASK,
                         q ->
                                 q.addJsonParameter(task)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(task.getTaskId())
                                         .executeUpdate());
 
         if (rowsUpdated == 0) {
             String INSERT_TASK =
-                    "INSERT INTO task (task_id, json_data, modified_on) VALUES (?, ?, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE json_data=VALUES(json_data), modified_on=VALUES(modified_on)";
+                    "INSERT INTO task (tenant_id, task_id, json_data, modified_on) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE json_data=VALUES(json_data), modified_on=VALUES(modified_on)";
             execute(
                     connection,
                     INSERT_TASK,
-                    q -> q.addParameter(task.getTaskId()).addJsonParameter(task).executeUpdate());
+                    q ->
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(task.getTaskId())
+                                    .addJsonParameter(task)
+                                    .executeUpdate());
         }
     }
 
     private void removeTaskData(Connection connection, TaskModel task) {
-        String REMOVE_TASK = "DELETE FROM task WHERE task_id = ?";
-        execute(connection, REMOVE_TASK, q -> q.addParameter(task.getTaskId()).executeDelete());
+        String REMOVE_TASK = "DELETE FROM task WHERE tenant_id = ? AND task_id = ?";
+        execute(
+                connection,
+                REMOVE_TASK,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(task.getTaskId())
+                                .executeDelete());
     }
 
     private void addWorkflowToTaskMapping(Connection connection, TaskModel task) {
 
         String EXISTS_WORKFLOW_TO_TASK =
-                "SELECT EXISTS(SELECT 1 FROM workflow_to_task WHERE workflow_id = ? AND task_id = ?)";
+                "SELECT EXISTS(SELECT 1 FROM workflow_to_task WHERE tenant_id = ? AND workflow_id = ? AND task_id = ?)";
 
         boolean exists =
                 query(
                         connection,
                         EXISTS_WORKFLOW_TO_TASK,
                         q ->
-                                q.addParameter(task.getWorkflowInstanceId())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(task.getWorkflowInstanceId())
                                         .addParameter(task.getTaskId())
                                         .exists());
 
         if (!exists) {
             String INSERT_WORKFLOW_TO_TASK =
-                    "INSERT IGNORE INTO workflow_to_task (workflow_id, task_id) VALUES (?, ?)";
+                    "INSERT IGNORE INTO workflow_to_task (tenant_id, workflow_id, task_id) VALUES (?, ?, ?)";
 
             execute(
                     connection,
                     INSERT_WORKFLOW_TO_TASK,
                     q ->
-                            q.addParameter(task.getWorkflowInstanceId())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(task.getWorkflowInstanceId())
                                     .addParameter(task.getTaskId())
                                     .executeUpdate());
         }
@@ -784,26 +856,28 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private void removeWorkflowToTaskMapping(Connection connection, TaskModel task) {
         String REMOVE_WORKFLOW_TO_TASK =
-                "DELETE FROM workflow_to_task WHERE workflow_id = ? AND task_id = ?";
+                "DELETE FROM workflow_to_task WHERE tenant_id = ? AND workflow_id = ? AND task_id = ?";
 
         execute(
                 connection,
                 REMOVE_WORKFLOW_TO_TASK,
                 q ->
-                        q.addParameter(task.getWorkflowInstanceId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(task.getWorkflowInstanceId())
                                 .addParameter(task.getTaskId())
                                 .executeDelete());
     }
 
     private void addWorkflowDefToWorkflowMapping(Connection connection, WorkflowModel workflow) {
         String INSERT_WORKFLOW_DEF_TO_WORKFLOW =
-                "INSERT INTO workflow_def_to_workflow (workflow_def, date_str, workflow_id) VALUES (?, ?, ?)";
+                "INSERT INTO workflow_def_to_workflow (tenant_id, workflow_def, date_str, workflow_id) VALUES (?, ?, ?, ?)";
 
         execute(
                 connection,
                 INSERT_WORKFLOW_DEF_TO_WORKFLOW,
                 q ->
-                        q.addParameter(workflow.getWorkflowName())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflow.getWorkflowName())
                                 .addParameter(dateStr(workflow.getCreateTime()))
                                 .addParameter(workflow.getWorkflowId())
                                 .executeUpdate());
@@ -811,13 +885,14 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private void removeWorkflowDefToWorkflowMapping(Connection connection, WorkflowModel workflow) {
         String REMOVE_WORKFLOW_DEF_TO_WORKFLOW =
-                "DELETE FROM workflow_def_to_workflow WHERE workflow_def = ? AND date_str = ? AND workflow_id = ?";
+                "DELETE FROM workflow_def_to_workflow WHERE tenant_id = ? AND workflow_def = ? AND date_str = ? AND workflow_id = ?";
 
         execute(
                 connection,
                 REMOVE_WORKFLOW_DEF_TO_WORKFLOW,
                 q ->
-                        q.addParameter(workflow.getWorkflowName())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflow.getWorkflowName())
                                 .addParameter(dateStr(workflow.getCreateTime()))
                                 .addParameter(workflow.getWorkflowId())
                                 .executeUpdate());
@@ -827,27 +902,29 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     boolean addScheduledTask(Connection connection, TaskModel task, String taskKey) {
 
         final String EXISTS_SCHEDULED_TASK =
-                "SELECT EXISTS(SELECT 1 FROM task_scheduled where workflow_id = ? AND task_key = ?)";
+                "SELECT EXISTS(SELECT 1 FROM task_scheduled where tenant_id = ? AND workflow_id = ? AND task_key = ?)";
 
         boolean exists =
                 query(
                         connection,
                         EXISTS_SCHEDULED_TASK,
                         q ->
-                                q.addParameter(task.getWorkflowInstanceId())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(task.getWorkflowInstanceId())
                                         .addParameter(taskKey)
                                         .exists());
 
         if (!exists) {
             final String INSERT_IGNORE_SCHEDULED_TASK =
-                    "INSERT IGNORE INTO task_scheduled (workflow_id, task_key, task_id) VALUES (?, ?, ?)";
+                    "INSERT IGNORE INTO task_scheduled (tenant_id, workflow_id, task_key, task_id) VALUES (?, ?, ?, ?)";
 
             int count =
                     query(
                             connection,
                             INSERT_IGNORE_SCHEDULED_TASK,
                             q ->
-                                    q.addParameter(task.getWorkflowInstanceId())
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(task.getWorkflowInstanceId())
                                             .addParameter(taskKey)
                                             .addParameter(task.getTaskId())
                                             .executeUpdate());
@@ -859,38 +936,41 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private void removeScheduledTask(Connection connection, TaskModel task, String taskKey) {
         String REMOVE_SCHEDULED_TASK =
-                "DELETE FROM task_scheduled WHERE workflow_id = ? AND task_key = ?";
+                "DELETE FROM task_scheduled WHERE tenant_id = ? AND workflow_id = ? AND task_key = ?";
         execute(
                 connection,
                 REMOVE_SCHEDULED_TASK,
                 q ->
-                        q.addParameter(task.getWorkflowInstanceId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(task.getWorkflowInstanceId())
                                 .addParameter(taskKey)
                                 .executeDelete());
     }
 
     private void addTaskInProgress(Connection connection, TaskModel task) {
         String EXISTS_IN_PROGRESS_TASK =
-                "SELECT EXISTS(SELECT 1 FROM task_in_progress WHERE task_def_name = ? AND task_id = ?)";
+                "SELECT EXISTS(SELECT 1 FROM task_in_progress WHERE tenant_id = ? AND task_def_name = ? AND task_id = ?)";
 
         boolean exists =
                 query(
                         connection,
                         EXISTS_IN_PROGRESS_TASK,
                         q ->
-                                q.addParameter(task.getTaskDefName())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(task.getTaskDefName())
                                         .addParameter(task.getTaskId())
                                         .exists());
 
         if (!exists) {
             String INSERT_IN_PROGRESS_TASK =
-                    "INSERT INTO task_in_progress (task_def_name, task_id, workflow_id) VALUES (?, ?, ?)";
+                    "INSERT INTO task_in_progress (tenant_id, task_def_name, task_id, workflow_id) VALUES (?, ?, ?, ?)";
 
             execute(
                     connection,
                     INSERT_IN_PROGRESS_TASK,
                     q ->
-                            q.addParameter(task.getTaskDefName())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(task.getTaskDefName())
                                     .addParameter(task.getTaskId())
                                     .addParameter(task.getWorkflowInstanceId())
                                     .executeUpdate());
@@ -899,13 +979,14 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private void removeTaskInProgress(Connection connection, TaskModel task) {
         String REMOVE_IN_PROGRESS_TASK =
-                "DELETE FROM task_in_progress WHERE task_def_name = ? AND task_id = ?";
+                "DELETE FROM task_in_progress WHERE tenant_id = ? AND task_def_name = ? AND task_id = ?";
 
         execute(
                 connection,
                 REMOVE_IN_PROGRESS_TASK,
                 q ->
-                        q.addParameter(task.getTaskDefName())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(task.getTaskDefName())
                                 .addParameter(task.getTaskId())
                                 .executeUpdate());
     }
@@ -913,13 +994,14 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     private void updateInProgressStatus(Connection connection, TaskModel task, boolean inProgress) {
         String UPDATE_IN_PROGRESS_TASK_STATUS =
                 "UPDATE task_in_progress SET in_progress_status = ?, modified_on = CURRENT_TIMESTAMP "
-                        + "WHERE task_def_name = ? AND task_id = ?";
+                        + "WHERE tenant_id = ? AND task_def_name = ? AND task_id = ?";
 
         execute(
                 connection,
                 UPDATE_IN_PROGRESS_TASK_STATUS,
                 q ->
                         q.addParameter(inProgress)
+                                .addParameter(TenantContext.getTenantId())
                                 .addParameter(task.getTaskDefName())
                                 .addParameter(task.getTaskId())
                                 .executeUpdate());
@@ -928,14 +1010,15 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     private boolean insertEventExecution(Connection connection, EventExecution eventExecution) {
 
         String INSERT_EVENT_EXECUTION =
-                "INSERT INTO event_execution (event_handler_name, event_name, message_id, execution_id, json_data) "
-                        + "VALUES (?, ?, ?, ?, ?)";
+                "INSERT INTO event_execution (tenant_id, event_handler_name, event_name, message_id, execution_id, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)";
         int count =
                 query(
                         connection,
                         INSERT_EVENT_EXECUTION,
                         q ->
-                                q.addParameter(eventExecution.getName())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(eventExecution.getName())
                                         .addParameter(eventExecution.getEvent())
                                         .addParameter(eventExecution.getMessageId())
                                         .addParameter(eventExecution.getId())
@@ -950,7 +1033,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                 "UPDATE event_execution SET "
                         + "json_data = ?, "
                         + "modified_on = CURRENT_TIMESTAMP "
-                        + "WHERE event_handler_name = ? "
+                        + "WHERE tenant_id = ? "
+                        + "AND event_handler_name = ? "
                         + "AND event_name = ? "
                         + "AND message_id = ? "
                         + "AND execution_id = ?";
@@ -961,6 +1045,7 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                 UPDATE_EVENT_EXECUTION,
                 q ->
                         q.addJsonParameter(eventExecution)
+                                .addParameter(TenantContext.getTenantId())
                                 .addParameter(eventExecution.getName())
                                 .addParameter(eventExecution.getEvent())
                                 .addParameter(eventExecution.getMessageId())
@@ -971,7 +1056,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     private void removeEventExecution(Connection connection, EventExecution eventExecution) {
         String REMOVE_EVENT_EXECUTION =
                 "DELETE FROM event_execution "
-                        + "WHERE event_handler_name = ? "
+                        + "WHERE tenant_id = ? "
+                        + "AND event_handler_name = ? "
                         + "AND event_name = ? "
                         + "AND message_id = ? "
                         + "AND execution_id = ?";
@@ -980,7 +1066,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                 connection,
                 REMOVE_EVENT_EXECUTION,
                 q ->
-                        q.addParameter(eventExecution.getName())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(eventExecution.getName())
                                 .addParameter(eventExecution.getEvent())
                                 .addParameter(eventExecution.getMessageId())
                                 .addParameter(eventExecution.getId())
@@ -996,7 +1083,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
         // @formatter:off
         String GET_EVENT_EXECUTION =
                 "SELECT json_data FROM event_execution "
-                        + "WHERE event_handler_name = ? "
+                        + "WHERE tenant_id = ? "
+                        + "AND event_handler_name = ? "
                         + "AND event_name = ? "
                         + "AND message_id = ? "
                         + "AND execution_id = ?";
@@ -1005,7 +1093,8 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
                 connection,
                 GET_EVENT_EXECUTION,
                 q ->
-                        q.addParameter(eventHandlerName)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(eventHandlerName)
                                 .addParameter(eventName)
                                 .addParameter(messageId)
                                 .addParameter(executionId)
@@ -1020,25 +1109,27 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
          * dramatically even though it won't be used.
          */
         String UPDATE_POLL_DATA =
-                "UPDATE poll_data SET json_data=?, modified_on=CURRENT_TIMESTAMP WHERE queue_name=? AND domain=?";
+                "UPDATE poll_data SET json_data=?, modified_on=CURRENT_TIMESTAMP WHERE tenant_id=? AND queue_name=? AND domain=?";
         int rowsUpdated =
                 query(
                         connection,
                         UPDATE_POLL_DATA,
                         q ->
                                 q.addJsonParameter(pollData)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(pollData.getQueueName())
                                         .addParameter(domain)
                                         .executeUpdate());
 
         if (rowsUpdated == 0) {
             String INSERT_POLL_DATA =
-                    "INSERT INTO poll_data (queue_name, domain, json_data, modified_on) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE json_data=VALUES(json_data), modified_on=VALUES(modified_on)";
+                    "INSERT INTO poll_data (tenant_id, queue_name, domain, json_data, modified_on) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE json_data=VALUES(json_data), modified_on=VALUES(modified_on)";
             execute(
                     connection,
                     INSERT_POLL_DATA,
                     q ->
-                            q.addParameter(pollData.getQueueName())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(pollData.getQueueName())
                                     .addParameter(domain)
                                     .addJsonParameter(pollData)
                                     .executeUpdate());
@@ -1047,30 +1138,37 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
 
     private PollData readPollData(Connection connection, String queueName, String domain) {
         String GET_POLL_DATA =
-                "SELECT json_data FROM poll_data WHERE queue_name = ? AND domain = ?";
+                "SELECT json_data FROM poll_data WHERE tenant_id = ? AND queue_name = ? AND domain = ?";
         return query(
                 connection,
                 GET_POLL_DATA,
                 q ->
-                        q.addParameter(queueName)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
                                 .addParameter(domain)
                                 .executeAndFetchFirst(PollData.class));
     }
 
     private List<PollData> readAllPollData(String queueName) {
-        String GET_ALL_POLL_DATA = "SELECT json_data FROM poll_data WHERE queue_name = ?";
+        String GET_ALL_POLL_DATA =
+                "SELECT json_data FROM poll_data WHERE tenant_id = ? AND queue_name = ?";
         return queryWithTransaction(
-                GET_ALL_POLL_DATA, q -> q.addParameter(queueName).executeAndFetch(PollData.class));
+                GET_ALL_POLL_DATA,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeAndFetch(PollData.class));
     }
 
     private List<String> findAllTasksInProgressInOrderOfArrival(TaskModel task, int limit) {
         String GET_IN_PROGRESS_TASKS_WITH_LIMIT =
-                "SELECT task_id FROM task_in_progress WHERE task_def_name = ? ORDER BY created_on LIMIT ?";
+                "SELECT task_id FROM task_in_progress WHERE tenant_id = ? AND task_def_name = ? ORDER BY created_on LIMIT ?";
 
         return queryWithTransaction(
                 GET_IN_PROGRESS_TASKS_WITH_LIMIT,
                 q ->
-                        q.addParameter(task.getTaskDefName())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(task.getTaskDefName())
                                 .addParameter(limit)
                                 .executeScalarList(String.class));
     }

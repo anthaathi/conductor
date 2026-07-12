@@ -18,6 +18,7 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
@@ -56,30 +57,34 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
 
     public Optional<WorkflowDef> getLatestWorkflowDef(String name) {
         final String GET_LATEST_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE NAME = ? AND "
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND name = ? AND "
                         + "version = latest_version";
 
         return Optional.ofNullable(
                 queryWithTransaction(
                         GET_LATEST_WORKFLOW_DEF_QUERY,
-                        q -> q.addParameter(name).executeAndFetchFirst(WorkflowDef.class)));
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
+                                        .executeAndFetchFirst(WorkflowDef.class)));
     }
 
     public Optional<WorkflowDef> getWorkflowDef(String name, int version) {
         final String GET_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE NAME = ? AND version = ?";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND name = ? AND version = ?";
         return Optional.ofNullable(
                 queryWithTransaction(
                         GET_WORKFLOW_DEF_QUERY,
                         q ->
-                                q.addParameter(name)
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
                                         .addParameter(version)
                                         .executeAndFetchFirst(WorkflowDef.class)));
     }
 
     public void removeWorkflowDef(String name, Integer version) {
         final String DELETE_WORKFLOW_QUERY =
-                "DELETE from meta_workflow_def WHERE name = ? AND version = ?";
+                "DELETE from meta_workflow_def WHERE tenant_id = ? AND name = ? AND version = ?";
 
         withTransaction(
                 tx -> {
@@ -88,7 +93,10 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
                             tx,
                             DELETE_WORKFLOW_QUERY,
                             q -> {
-                                if (!q.addParameter(name).addParameter(version).executeDelete()) {
+                                if (!q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(name)
+                                        .addParameter(version)
+                                        .executeDelete()) {
                                     throw new NotFoundException(
                                             String.format(
                                                     "No such workflow definition: %s version: %d",
@@ -103,56 +111,76 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
 
     public List<WorkflowDef> getAllWorkflowDefs() {
         final String GET_ALL_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def ORDER BY name, version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? ORDER BY name, version";
 
         return queryWithTransaction(
-                GET_ALL_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(WorkflowDef.class));
+                GET_ALL_WORKFLOW_DEF_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     public List<WorkflowDef> getAllWorkflowDefsLatestVersions() {
         final String GET_ALL_WORKFLOW_DEF_LATEST_VERSIONS_QUERY =
-                "SELECT json_data FROM meta_workflow_def wd WHERE wd.version = (SELECT MAX(version) FROM meta_workflow_def wd2 WHERE wd2.name = wd.name)";
+                "SELECT json_data FROM meta_workflow_def wd WHERE wd.tenant_id = ? "
+                        + "AND wd.version = (SELECT MAX(version) FROM meta_workflow_def wd2 "
+                        + "WHERE wd2.tenant_id = wd.tenant_id AND wd2.name = wd.name)";
         return queryWithTransaction(
                 GET_ALL_WORKFLOW_DEF_LATEST_VERSIONS_QUERY,
-                q -> q.executeAndFetch(WorkflowDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     public List<String> findAll() {
-        final String FIND_ALL_WORKFLOW_DEF_QUERY = "SELECT DISTINCT name FROM meta_workflow_def";
+        final String FIND_ALL_WORKFLOW_DEF_QUERY =
+                "SELECT DISTINCT name FROM meta_workflow_def WHERE tenant_id = ?";
         return queryWithTransaction(
-                FIND_ALL_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(String.class));
+                FIND_ALL_WORKFLOW_DEF_QUERY,
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(String.class));
     }
 
     public List<WorkflowDef> getAllLatest() {
         final String GET_ALL_LATEST_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE version = " + "latest_version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? "
+                        + "AND version = latest_version";
 
         return queryWithTransaction(
-                GET_ALL_LATEST_WORKFLOW_DEF_QUERY, q -> q.executeAndFetch(WorkflowDef.class));
+                GET_ALL_LATEST_WORKFLOW_DEF_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     public List<WorkflowDef> getAllVersions(String name) {
         final String GET_ALL_VERSIONS_WORKFLOW_DEF_QUERY =
-                "SELECT json_data FROM meta_workflow_def WHERE name = ? " + "ORDER BY version";
+                "SELECT json_data FROM meta_workflow_def WHERE tenant_id = ? AND name = ? ORDER BY version";
 
         return queryWithTransaction(
                 GET_ALL_VERSIONS_WORKFLOW_DEF_QUERY,
-                q -> q.addParameter(name).executeAndFetch(WorkflowDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetch(WorkflowDef.class));
     }
 
     private Boolean workflowExists(Connection connection, WorkflowDef def) {
         final String CHECK_WORKFLOW_DEF_EXISTS_QUERY =
-                "SELECT COUNT(*) FROM meta_workflow_def WHERE name = ? AND " + "version = ?";
+                "SELECT COUNT(*) FROM meta_workflow_def WHERE tenant_id = ? AND name = ? AND version = ?";
 
         return query(
                 connection,
                 CHECK_WORKFLOW_DEF_EXISTS_QUERY,
-                q -> q.addParameter(def.getName()).addParameter(def.getVersion()).exists());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(def.getName())
+                                .addParameter(def.getVersion())
+                                .exists());
     }
 
     private void insertOrUpdateWorkflowDef(Connection tx, WorkflowDef def) {
         final String INSERT_WORKFLOW_DEF_QUERY =
-                "INSERT INTO meta_workflow_def (name, version, json_data) VALUES (?," + " ?, ?)";
+                "INSERT INTO meta_workflow_def (tenant_id, name, version, json_data) VALUES (?, ?, ?, ?)";
 
         Optional<Integer> version = getLatestVersion(tx, def.getName());
         if (!workflowExists(tx, def)) {
@@ -160,7 +188,8 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
                     tx,
                     INSERT_WORKFLOW_DEF_QUERY,
                     q ->
-                            q.addParameter(def.getName())
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(def.getName())
                                     .addParameter(def.getVersion())
                                     .addJsonParameter(def)
                                     .executeUpdate());
@@ -169,7 +198,7 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
             final String UPDATE_WORKFLOW_DEF_QUERY =
                     "UPDATE meta_workflow_def "
                             + "SET json_data = ?, modified_on = CURRENT_TIMESTAMP "
-                            + "WHERE name = ? AND version = ?";
+                            + "WHERE tenant_id = ? AND name = ? AND version = ?";
             // @formatter:on
 
             execute(
@@ -177,6 +206,7 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
                     UPDATE_WORKFLOW_DEF_QUERY,
                     q ->
                             q.addJsonParameter(def)
+                                    .addParameter(TenantContext.getTenantId())
                                     .addParameter(def.getName())
                                     .addParameter(def.getVersion())
                                     .executeUpdate());
@@ -191,13 +221,14 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
 
     private Optional<Integer> getLatestVersion(Connection tx, String name) {
         final String GET_LATEST_WORKFLOW_DEF_VERSION =
-                "SELECT max(version) AS version FROM meta_workflow_def WHERE " + "name = ?";
+                "SELECT max(version) AS version FROM meta_workflow_def WHERE tenant_id = ? AND name = ?";
 
         Integer val =
                 query(
                         tx,
                         GET_LATEST_WORKFLOW_DEF_VERSION,
                         q -> {
+                            q.addParameter(TenantContext.getTenantId());
                             q.addParameter(name);
                             return q.executeAndFetch(
                                     rs -> {
@@ -214,12 +245,16 @@ public class SqliteWorkflowMetadataDAO extends SqliteBaseDAO {
 
     private void updateLatestVersion(Connection tx, String name, int version) {
         final String UPDATE_WORKFLOW_DEF_LATEST_VERSION_QUERY =
-                "UPDATE meta_workflow_def SET latest_version = ? " + "WHERE name = ?";
+                "UPDATE meta_workflow_def SET latest_version = ? WHERE tenant_id = ? AND name = ?";
 
         execute(
                 tx,
                 UPDATE_WORKFLOW_DEF_LATEST_VERSION_QUERY,
-                q -> q.addParameter(version).addParameter(name).executeUpdate());
+                q ->
+                        q.addParameter(version)
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeUpdate());
     }
 
     private void validate(WorkflowDef def) {

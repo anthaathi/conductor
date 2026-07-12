@@ -22,6 +22,10 @@ import org.springframework.stereotype.Component;
 import com.netflix.conductor.core.env.EnvVarLookup;
 import com.netflix.conductor.dao.SecretsDAO;
 
+/**
+ * Process-environment secrets are global, read-only deployment configuration in OSS. They cannot be
+ * tenant-isolated because the backing environment exposes a single immutable namespace.
+ */
 @Component
 @ConditionalOnProperty(name = "conductor.secrets.type", havingValue = "env", matchIfMissing = true)
 public class EnvVariableSecretsDAO implements SecretsDAO {

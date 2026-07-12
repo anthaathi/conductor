@@ -51,19 +51,21 @@ public class RedisFileMetadataDAO extends BaseDynoDAO implements FileMetadataDAO
     @Override
     public void createFileMetadata(FileModel fileModel) {
         String json = toJson(fileModel);
-        jedisProxy.hset(nsKey(FILE_METADATA), fileModel.getFileId(), json);
+        jedisProxy.hset(tenantScopedNsKey(FILE_METADATA), fileModel.getFileId(), json);
         if (fileModel.getWorkflowId() != null) {
             jedisProxy.sadd(
-                    nsKey(WORKFLOW_FILES, fileModel.getWorkflowId()), fileModel.getFileId());
+                    tenantScopedNsKey(WORKFLOW_FILES, fileModel.getWorkflowId()),
+                    fileModel.getFileId());
         }
         if (fileModel.getTaskId() != null) {
-            jedisProxy.sadd(nsKey(TASK_FILES, fileModel.getTaskId()), fileModel.getFileId());
+            jedisProxy.sadd(
+                    tenantScopedNsKey(TASK_FILES, fileModel.getTaskId()), fileModel.getFileId());
         }
     }
 
     @Override
     public FileModel getFileMetadata(String fileId) {
-        String json = jedisProxy.hget(nsKey(FILE_METADATA), fileId);
+        String json = jedisProxy.hget(tenantScopedNsKey(FILE_METADATA), fileId);
         if (json == null) return null;
         return readValue(json, FileModel.class);
     }
@@ -74,7 +76,7 @@ public class RedisFileMetadataDAO extends BaseDynoDAO implements FileMetadataDAO
         if (model != null) {
             model.setUploadStatus(status);
             model.setUpdatedAt(Instant.now());
-            jedisProxy.hset(nsKey(FILE_METADATA), fileId, toJson(model));
+            jedisProxy.hset(tenantScopedNsKey(FILE_METADATA), fileId, toJson(model));
         }
     }
 
@@ -87,19 +89,19 @@ public class RedisFileMetadataDAO extends BaseDynoDAO implements FileMetadataDAO
             model.setStorageContentHash(contentHash);
             model.setStorageContentSize(contentSize);
             model.setUpdatedAt(Instant.now());
-            jedisProxy.hset(nsKey(FILE_METADATA), fileId, toJson(model));
+            jedisProxy.hset(tenantScopedNsKey(FILE_METADATA), fileId, toJson(model));
         }
     }
 
     @Override
     public List<FileModel> getFilesByWorkflowId(String workflowId) {
-        Set<String> fileIds = jedisProxy.smembers(nsKey(WORKFLOW_FILES, workflowId));
+        Set<String> fileIds = jedisProxy.smembers(tenantScopedNsKey(WORKFLOW_FILES, workflowId));
         return getFileModels(fileIds);
     }
 
     @Override
     public List<FileModel> getFilesByTaskId(String taskId) {
-        Set<String> fileIds = jedisProxy.smembers(nsKey(TASK_FILES, taskId));
+        Set<String> fileIds = jedisProxy.smembers(tenantScopedNsKey(TASK_FILES, taskId));
         return getFileModels(fileIds);
     }
 

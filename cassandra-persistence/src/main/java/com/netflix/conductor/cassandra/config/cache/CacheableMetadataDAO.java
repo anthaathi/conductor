@@ -40,10 +40,17 @@ import jakarta.annotation.PostConstruct;
 
 import static com.netflix.conductor.cassandra.config.cache.CachingConfig.TASK_DEF_CACHE;
 
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
 @Trace
 public class CacheableMetadataDAO implements MetadataDAO {
 
     private static final String CLASS_NAME = CacheableMetadataDAO.class.getSimpleName();
+
+    // Tenant-aware cache key delimiter. Using NUL avoids collisions with task names that contain
+    // the delimiter character. Keys are tenantId + delimiter + name so a tenant switch never
+    // resolves another tenant's task definition from the (shared) cache.
+    private static final String KEY_DELIM = "\u0000";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CacheableMetadataDAO.class);
 
@@ -51,6 +58,14 @@ public class CacheableMetadataDAO implements MetadataDAO {
     private final CassandraProperties properties;
 
     private final CacheManager cacheManager;
+
+    public static String taskDefCacheKey(String name) {
+        return getTenantId() + KEY_DELIM + name;
+    }
+
+    private static String tenantPrefix() {
+        return getTenantId() + KEY_DELIM;
+    }
 
     public CacheableMetadataDAO(
             CassandraMetadataDAO cassandraMetadataDAO,
@@ -72,34 +87,52 @@ public class CacheableMetadataDAO implements MetadataDAO {
     }
 
     @Override
-    @CachePut(value = TASK_DEF_CACHE, key = "#taskDef.name")
+    @CachePut(
+            value = TASK_DEF_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO).taskDefCacheKey(#taskDef.name)")
     public TaskDef createTaskDef(TaskDef taskDef) {
         cassandraMetadataDAO.createTaskDef(taskDef);
         return taskDef;
     }
 
     @Override
-    @CachePut(value = TASK_DEF_CACHE, key = "#taskDef.name")
+    @CachePut(
+            value = TASK_DEF_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO).taskDefCacheKey(#taskDef.name)")
     public TaskDef updateTaskDef(TaskDef taskDef) {
         return cassandraMetadataDAO.updateTaskDef(taskDef);
     }
 
     @Override
-    @Cacheable(TASK_DEF_CACHE)
+    @Cacheable(
+            value = TASK_DEF_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO).taskDefCacheKey(#name)")
     public TaskDef getTaskDef(String name) {
         return cassandraMetadataDAO.getTaskDef(name);
     }
 
     @Override
     public List<TaskDef> getAllTaskDefs() {
-        Object nativeCache = cacheManager.getCache(TASK_DEF_CACHE).getNativeCache();
-        if (nativeCache != null && nativeCache instanceof ConcurrentHashMap) {
-            ConcurrentHashMap cacheMap = (ConcurrentHashMap) nativeCache;
-            if (!cacheMap.isEmpty()) {
-                List<TaskDef> taskDefs = new ArrayList<>();
-                cacheMap.values().stream()
-                        .filter(element -> element != null && element instanceof TaskDef)
-                        .forEach(element -> taskDefs.add((TaskDef) element));
+        Cache taskDefsCache = cacheManager.getCache(TASK_DEF_CACHE);
+        Object nativeCache = taskDefsCache.getNativeCache();
+        String prefix = tenantPrefix();
+        if (nativeCache instanceof ConcurrentHashMap) {
+            ConcurrentHashMap<Object, Object> cacheMap =
+                    (ConcurrentHashMap<Object, Object>) nativeCache;
+            List<TaskDef> taskDefs = new ArrayList<>();
+            cacheMap.entrySet().stream()
+                    .filter(
+                            entry ->
+                                    entry.getKey() != null
+                                            && entry.getKey().toString().startsWith(prefix))
+                    .filter(
+                            entry ->
+                                    entry.getValue() != null && entry.getValue() instanceof TaskDef)
+                    .forEach(entry -> taskDefs.add((TaskDef) entry.getValue()));
+            if (!taskDefs.isEmpty()) {
                 return taskDefs;
             }
         }
@@ -108,7 +141,10 @@ public class CacheableMetadataDAO implements MetadataDAO {
     }
 
     @Override
-    @CacheEvict(TASK_DEF_CACHE)
+    @CacheEvict(
+            value = TASK_DEF_CACHE,
+            key =
+                    "T(com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO).taskDefCacheKey(#name)")
     public void removeTaskDef(String name) {
         cassandraMetadataDAO.removeTaskDef(name);
     }
@@ -151,9 +187,18 @@ public class CacheableMetadataDAO implements MetadataDAO {
     private List<TaskDef> refreshTaskDefsCache() {
         try {
             Cache taskDefsCache = cacheManager.getCache(TASK_DEF_CACHE);
-            taskDefsCache.clear();
+            String prefix = tenantPrefix();
+            // Only evict the current tenant's entries; other tenants' cached defs are preserved.
+            if (taskDefsCache.getNativeCache() instanceof ConcurrentHashMap) {
+                ConcurrentHashMap<Object, Object> cacheMap =
+                        (ConcurrentHashMap<Object, Object>) taskDefsCache.getNativeCache();
+                cacheMap.keySet().stream()
+                        .filter(k -> k != null && k.toString().startsWith(prefix))
+                        .forEach(cacheMap::remove);
+            }
             List<TaskDef> taskDefs = cassandraMetadataDAO.getAllTaskDefs();
-            taskDefs.forEach(taskDef -> taskDefsCache.put(taskDef.getName(), taskDef));
+            taskDefs.forEach(
+                    taskDef -> taskDefsCache.put(taskDefCacheKey(taskDef.getName()), taskDef));
             LOGGER.debug("Refreshed task defs, total num: " + taskDefs.size());
             return taskDefs;
         } catch (Exception e) {

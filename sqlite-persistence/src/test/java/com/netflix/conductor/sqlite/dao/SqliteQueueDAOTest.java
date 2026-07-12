@@ -22,7 +22,9 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.flywaydb.core.Flyway;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -85,6 +87,11 @@ public class SqliteQueueDAOTest {
             e.printStackTrace();
             throw new RuntimeException(e);
         }
+    }
+
+    @After
+    public void clearTenantContext() {
+        TenantContext.unset();
     }
 
     @Test
@@ -420,6 +427,39 @@ public class SqliteQueueDAOTest {
         List<String> popped = queueDAO.pop(queueName, 1, 100);
         assertEquals(1, popped.size());
         assertEquals(messageId, popped.get(0));
+    }
+
+    @Test
+    public void isolatesIdenticalQueueAndMessageIdsByTenant() {
+        String queueName = "shared-queue";
+        String messageId = "shared-message";
+
+        TenantContext.runWithTenant("acme", () -> queueDAO.push(queueName, messageId, 0));
+        TenantContext.runWithTenant("beta", () -> queueDAO.push(queueName, messageId, 0));
+
+        List<Message> acme =
+                TenantContext.callWithTenant("acme", () -> queueDAO.pollMessages(queueName, 10, 0));
+        assertEquals(1, acme.size());
+        assertEquals("acme", acme.get(0).getTenantId());
+
+        List<Message> beta =
+                TenantContext.callWithTenant("beta", () -> queueDAO.pollMessages(queueName, 10, 0));
+        assertEquals(1, beta.size());
+        assertEquals("beta", beta.get(0).getTenantId());
+    }
+
+    @Test
+    public void internalPollReturnsTenantForEveryMessage() {
+        String queueName = "internal-shared-queue";
+        TenantContext.runWithTenant("acme", () -> queueDAO.push(queueName, "acme-message", 0));
+        TenantContext.runWithTenant("beta", () -> queueDAO.push(queueName, "beta-message", 0));
+
+        List<Message> messages = queueDAO.pollMessagesAcrossTenants(queueName, 10, 0);
+
+        assertEquals(2, messages.size());
+        assertEquals(
+                Map.of("acme-message", "acme", "beta-message", "beta"),
+                messages.stream().collect(Collectors.toMap(Message::getId, Message::getTenantId)));
     }
 
     // @Test

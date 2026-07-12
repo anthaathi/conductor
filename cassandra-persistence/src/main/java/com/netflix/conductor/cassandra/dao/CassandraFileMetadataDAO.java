@@ -25,9 +25,16 @@ import com.netflix.conductor.cassandra.config.CassandraProperties;
 import com.datastax.driver.core.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-public class CassandraFileMetadataDAO extends CassandraBaseDAO implements FileMetadataDAO {
+import static com.netflix.conductor.cassandra.util.Constants.FILE_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FILE_JSON_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_FILE_METADATA;
+import static com.netflix.conductor.cassandra.util.Constants.TASK_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANT_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_ID_KEY;
 
-    private static final String TABLE_FILE_METADATA = "file_metadata";
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
+public class CassandraFileMetadataDAO extends CassandraBaseDAO implements FileMetadataDAO {
 
     private final PreparedStatement insertStmt;
     private final PreparedStatement selectByIdStmt;
@@ -45,46 +52,84 @@ public class CassandraFileMetadataDAO extends CassandraBaseDAO implements FileMe
         this.readConsistency = properties.getReadConsistencyLevel();
         this.writeConsistency = properties.getWriteConsistencyLevel();
 
+        String table = properties.getKeyspace() + "." + TABLE_FILE_METADATA;
+        // tenant_id is the first partition-key column; every statement binds it from TenantContext.
         insertStmt =
                 session.prepare(
                                 "INSERT INTO "
-                                        + TABLE_FILE_METADATA
-                                        + " (file_id, json_data) VALUES (?, ?)")
+                                        + table
+                                        + " ("
+                                        + TENANT_ID_KEY
+                                        + ", "
+                                        + FILE_ID_KEY
+                                        + ", "
+                                        + FILE_JSON_KEY
+                                        + ", "
+                                        + WORKFLOW_ID_KEY
+                                        + ", "
+                                        + TASK_ID_KEY
+                                        + ") VALUES (?, ?, ?, ?, ?)")
                         .setConsistencyLevel(writeConsistency);
 
         selectByIdStmt =
                 session.prepare(
-                                "SELECT json_data FROM "
-                                        + TABLE_FILE_METADATA
-                                        + " WHERE file_id = ?")
+                                "SELECT "
+                                        + FILE_JSON_KEY
+                                        + " FROM "
+                                        + table
+                                        + " WHERE "
+                                        + TENANT_ID_KEY
+                                        + " = ? AND "
+                                        + FILE_ID_KEY
+                                        + " = ?")
                         .setConsistencyLevel(readConsistency);
 
+        // workflow_id / task_id are non-key columns; ALLOW FILTERING keeps these lookups
+        // tenant-scoped. File metadata counts are small, so the filtered scan is acceptable.
         selectByWorkflowStmt =
                 session.prepare(
-                                "SELECT json_data FROM "
-                                        + TABLE_FILE_METADATA
-                                        + " WHERE workflow_id = ?")
+                                "SELECT "
+                                        + FILE_JSON_KEY
+                                        + " FROM "
+                                        + table
+                                        + " WHERE "
+                                        + TENANT_ID_KEY
+                                        + " = ? AND "
+                                        + WORKFLOW_ID_KEY
+                                        + " = ? ALLOW FILTERING")
                         .setConsistencyLevel(readConsistency);
 
         selectByTaskStmt =
                 session.prepare(
-                                "SELECT json_data FROM "
-                                        + TABLE_FILE_METADATA
-                                        + " WHERE task_id = ?")
+                                "SELECT "
+                                        + FILE_JSON_KEY
+                                        + " FROM "
+                                        + table
+                                        + " WHERE "
+                                        + TENANT_ID_KEY
+                                        + " = ? AND "
+                                        + TASK_ID_KEY
+                                        + " = ? ALLOW FILTERING")
                         .setConsistencyLevel(readConsistency);
     }
 
     @Override
     public void createFileMetadata(FileModel fileModel) {
-        session.execute(insertStmt.bind(fileModel.getFileId(), toJson(fileModel)));
+        session.execute(
+                insertStmt.bind(
+                        getTenantId(),
+                        fileModel.getFileId(),
+                        toJson(fileModel),
+                        fileModel.getWorkflowId(),
+                        fileModel.getTaskId()));
     }
 
     @Override
     public FileModel getFileMetadata(String fileId) {
-        ResultSet rs = session.execute(selectByIdStmt.bind(fileId));
+        ResultSet rs = session.execute(selectByIdStmt.bind(getTenantId(), fileId));
         Row row = rs.one();
         if (row == null) return null;
-        return readValue(row.getString("json_data"), FileModel.class);
+        return readValue(row.getString(FILE_JSON_KEY), FileModel.class);
     }
 
     @Override
@@ -95,7 +140,13 @@ public class CassandraFileMetadataDAO extends CassandraBaseDAO implements FileMe
         }
         model.setUploadStatus(status);
         model.setUpdatedAt(Instant.now());
-        session.execute(insertStmt.bind(fileId, toJson(model)));
+        session.execute(
+                insertStmt.bind(
+                        getTenantId(),
+                        fileId,
+                        toJson(model),
+                        model.getWorkflowId(),
+                        model.getTaskId()));
     }
 
     @Override
@@ -109,25 +160,31 @@ public class CassandraFileMetadataDAO extends CassandraBaseDAO implements FileMe
         model.setStorageContentHash(contentHash);
         model.setStorageContentSize(contentSize);
         model.setUpdatedAt(Instant.now());
-        session.execute(insertStmt.bind(fileId, toJson(model)));
+        session.execute(
+                insertStmt.bind(
+                        getTenantId(),
+                        fileId,
+                        toJson(model),
+                        model.getWorkflowId(),
+                        model.getTaskId()));
     }
 
     @Override
     public List<FileModel> getFilesByWorkflowId(String workflowId) {
-        ResultSet rs = session.execute(selectByWorkflowStmt.bind(workflowId));
+        ResultSet rs = session.execute(selectByWorkflowStmt.bind(getTenantId(), workflowId));
         return toFileModelList(rs);
     }
 
     @Override
     public List<FileModel> getFilesByTaskId(String taskId) {
-        ResultSet rs = session.execute(selectByTaskStmt.bind(taskId));
+        ResultSet rs = session.execute(selectByTaskStmt.bind(getTenantId(), taskId));
         return toFileModelList(rs);
     }
 
     private List<FileModel> toFileModelList(ResultSet rs) {
         List<FileModel> list = new ArrayList<>();
         for (Row row : rs) {
-            list.add(readValue(row.getString("json_data"), FileModel.class));
+            list.add(readValue(row.getString(FILE_JSON_KEY), FileModel.class));
         }
         return list;
     }

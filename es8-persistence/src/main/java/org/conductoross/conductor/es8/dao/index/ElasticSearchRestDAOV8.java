@@ -21,6 +21,7 @@ import java.util.stream.IntStream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.es8.config.ElasticSearchProperties;
 import org.conductoross.conductor.es8.dao.query.parser.internal.ParserException;
 import org.elasticsearch.client.Request;
@@ -64,6 +65,7 @@ import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.rest_client.RestClientTransport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.*;
 
 @Trace
@@ -319,13 +321,15 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
             long startTime = Instant.now().toEpochMilli();
             String workflowId = workflow.getWorkflowId();
             Refresh refresh = properties.isWaitForIndexRefresh() ? Refresh.WaitFor : null;
+            ObjectNode document = objectMapper.valueToTree(workflow);
+            document.put("tenantId", TenantContext.getTenantId());
             executeWithRetry(
                     () ->
                             elasticSearchClient.index(
                                     i -> {
                                         i.index(workflowIndexName)
-                                                .id(workflowId)
-                                                .document(workflow);
+                                                .id(tenantDocumentId(workflowId))
+                                                .document(document);
                                         if (refresh != null) {
                                             i.refresh(refresh);
                                         }
@@ -345,7 +349,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncIndexWorkflow(WorkflowSummary workflow) {
-        return CompletableFuture.runAsync(() -> indexWorkflow(workflow), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> indexWorkflow(workflow)),
+                executorService);
     }
 
     @Override
@@ -355,7 +362,14 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
             String taskId = task.getTaskId();
 
             Refresh refreshPolicy = properties.isWaitForIndexRefresh() ? Refresh.WaitFor : null;
-            indexObject(taskIndexName, TASK_DOC_TYPE, taskId, task, refreshPolicy);
+            ObjectNode document = objectMapper.valueToTree(task);
+            document.put("tenantId", TenantContext.getTenantId());
+            indexObject(
+                    taskIndexName,
+                    TASK_DOC_TYPE,
+                    tenantDocumentId(taskId),
+                    document,
+                    refreshPolicy);
             long endTime = Instant.now().toEpochMilli();
             logger.debug(
                     "Time taken {} for  indexing task:{} in workflow: {}",
@@ -372,7 +386,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncIndexTask(TaskSummary task) {
-        return CompletableFuture.runAsync(() -> indexTask(task), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> indexTask(task)),
+                executorService);
     }
 
     @Override
@@ -384,8 +401,14 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
         long startTime = Instant.now().toEpochMilli();
         List<BulkOperation> operations = new ArrayList<>();
         for (TaskExecLog log : taskExecLogs) {
+            ObjectNode document = objectMapper.valueToTree(log);
+            document.put("tenantId", TenantContext.getTenantId());
             operations.add(
-                    BulkOperation.of(op -> op.index(i -> i.index(logIndexName).document(log))));
+                    BulkOperation.of(
+                            operation ->
+                                    operation.index(
+                                            index ->
+                                                    index.index(logIndexName).document(document))));
         }
 
         try {
@@ -405,7 +428,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddTaskExecutionLogs(List<TaskExecLog> logs) {
-        return CompletableFuture.runAsync(() -> addTaskExecutionLogs(logs), logExecutorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> addTaskExecutionLogs(logs)),
+                logExecutorService);
     }
 
     @Override
@@ -551,6 +577,7 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
             doc.put("payload", message.getPayload());
             doc.put("queue", queue);
             doc.put("created", System.currentTimeMillis());
+            doc.put("tenantId", TenantContext.getTenantId());
 
             indexObject(messageIndexName, MSG_DOC_TYPE, doc);
             long endTime = Instant.now().toEpochMilli();
@@ -566,7 +593,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddMessage(String queue, Message message) {
-        return CompletableFuture.runAsync(() -> addMessage(queue, message), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> addMessage(queue, message)),
+                executorService);
     }
 
     @Override
@@ -582,7 +612,9 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
                             + "."
                             + eventExecution.getId();
 
-            indexObject(eventIndexName, EVENT_DOC_TYPE, id, eventExecution, null);
+            ObjectNode document = objectMapper.valueToTree(eventExecution);
+            document.put("tenantId", TenantContext.getTenantId());
+            indexObject(eventIndexName, EVENT_DOC_TYPE, tenantDocumentId(id), document, null);
             long endTime = Instant.now().toEpochMilli();
             logger.debug(
                     "Time taken {} for indexing event execution: {}",
@@ -598,8 +630,12 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddEventExecution(EventExecution eventExecution) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> addEventExecution(eventExecution), logExecutorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> addEventExecution(eventExecution)),
+                logExecutorService);
     }
 
     @Override
@@ -676,7 +712,8 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
             }
             deleteTasksByWorkflowId(workflowId);
 
-            DeleteOutcome outcome = deleteByIdWithIlmFallback(workflowIndexName, workflowId);
+            DeleteOutcome outcome =
+                    deleteByIdWithIlmFallback(workflowIndexName, tenantDocumentId(workflowId));
             if (outcome == DeleteOutcome.NOT_FOUND) {
                 logger.error("Index removal failed - document not found by id: {}", workflowId);
             }
@@ -694,7 +731,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncRemoveWorkflow(String workflowId) {
-        return CompletableFuture.runAsync(() -> removeWorkflow(workflowId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeWorkflow(workflowId)),
+                executorService);
     }
 
     @Override
@@ -712,7 +752,8 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
         logger.debug("Updating workflow {} with {}", workflowInstanceId, source);
         try {
             UpdateOutcome outcome =
-                    updateByIdWithIlmFallback(workflowIndexName, workflowInstanceId, source);
+                    updateByIdWithIlmFallback(
+                            workflowIndexName, tenantDocumentId(workflowInstanceId), source);
             if (outcome == UpdateOutcome.NOT_FOUND) {
                 throw new NotFoundException(
                         "Workflow %s not found in index alias %s",
@@ -752,7 +793,8 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
         }
 
         try {
-            DeleteOutcome outcome = deleteByIdWithIlmFallback(taskIndexName, taskId);
+            DeleteOutcome outcome =
+                    deleteByIdWithIlmFallback(taskIndexName, tenantDocumentId(taskId));
             if (outcome != DeleteOutcome.DELETED) {
                 logger.error("Index removal failed - task not found by id: {}", workflowId);
                 Monitors.error(className, "removeTask");
@@ -842,12 +884,18 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
     }
 
     private void deleteByQuery(String indexName, Query query, String description) {
+        Query tenantFilter =
+                Query.of(q -> q.term(t -> t.field("tenantId").value(TenantContext.getTenantId())));
+        Query tenantScopedQuery = Query.of(q -> q.bool(b -> b.must(query).filter(tenantFilter)));
         try {
             DeleteByQueryResponse response =
                     executeWithRetry(
                             () ->
                                     elasticSearchClient.deleteByQuery(
-                                            d -> d.index(indexName).query(query).refresh(true)));
+                                            d ->
+                                                    d.index(indexName)
+                                                            .query(tenantScopedQuery)
+                                                            .refresh(true)));
             if (response.failures() != null && !response.failures().isEmpty()) {
                 logger.warn(
                         "Delete-by-query for {} had {} failures",
@@ -861,7 +909,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncRemoveTask(String workflowId, String taskId) {
-        return CompletableFuture.runAsync(() -> removeTask(workflowId, taskId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeTask(workflowId, taskId)),
+                executorService);
     }
 
     @Override
@@ -878,7 +929,8 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
 
         logger.debug("Updating task: {} of workflow: {} with {}", taskId, workflowId, source);
         try {
-            UpdateOutcome outcome = updateByIdWithIlmFallback(taskIndexName, taskId, source);
+            UpdateOutcome outcome =
+                    updateByIdWithIlmFallback(taskIndexName, tenantDocumentId(taskId), source);
             if (outcome == UpdateOutcome.NOT_FOUND) {
                 throw new NotFoundException(
                         "Task %s not found in index alias %s", taskId, taskIndexName);
@@ -1093,22 +1145,31 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
     @Override
     public CompletableFuture<Void> asyncUpdateTask(
             String workflowId, String taskId, String[] keys, Object[] values) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> updateTask(workflowId, taskId, keys, values), executorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> updateTask(workflowId, taskId, keys, values)),
+                executorService);
     }
 
     @Override
     public CompletableFuture<Void> asyncUpdateWorkflow(
             String workflowInstanceId, String[] keys, Object[] values) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> updateWorkflow(workflowInstanceId, keys, values), executorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> updateWorkflow(workflowInstanceId, keys, values)),
+                executorService);
     }
 
     @Override
     public String get(String workflowInstanceId, String fieldToGet) {
         try {
             Map sourceAsMap =
-                    getDocumentSourceByIdWithIlmFallback(workflowIndexName, workflowInstanceId);
+                    getDocumentSourceByIdWithIlmFallback(
+                            workflowIndexName, tenantDocumentId(workflowInstanceId));
             if (sourceAsMap != null && sourceAsMap.get(fieldToGet) != null) {
                 return sourceAsMap.get(fieldToGet).toString();
             }
@@ -1196,6 +1257,10 @@ public class ElasticSearchRestDAOV8 implements IndexDAO {
             logger.error("Unable to communicate with ES to find recent running workflows", e);
             return Collections.emptyList();
         }
+    }
+
+    static String tenantDocumentId(String entityId) {
+        return TenantContext.getTenantId() + '\0' + entityId;
     }
 
     private void indexObject(final String index, final String docType, final Object doc) {

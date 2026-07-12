@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -268,20 +269,29 @@ public class ExecutionDAOFacade {
      * @return the id of the created workflow
      */
     public String createWorkflow(WorkflowModel workflowModel) {
-        externalizeWorkflowData(workflowModel);
-        executionDAO.createWorkflow(workflowModel);
-        // Add to decider queue
-        queueDAO.push(
-                DECIDER_QUEUE,
-                workflowModel.getWorkflowId(),
-                workflowModel.getPriority(),
-                properties.getWorkflowOffsetTimeout().getSeconds());
-        if (properties.isAsyncIndexingEnabled()) {
-            indexDAO.asyncIndexWorkflow(new WorkflowSummary(workflowModel.toWorkflow()));
-        } else {
-            indexDAO.indexWorkflow(new WorkflowSummary(workflowModel.toWorkflow()));
-        }
-        return workflowModel.getWorkflowId();
+        String tenantId =
+                workflowModel.getTenantId() == null
+                        ? TenantContext.getTenantId()
+                        : workflowModel.getTenantId();
+        workflowModel.setTenantId(tenantId);
+        return TenantContext.callWithTenant(
+                tenantId,
+                () -> {
+                    externalizeWorkflowData(workflowModel);
+                    executionDAO.createWorkflow(workflowModel);
+                    queueDAO.push(
+                            DECIDER_QUEUE,
+                            workflowModel.getWorkflowId(),
+                            workflowModel.getPriority(),
+                            properties.getWorkflowOffsetTimeout().getSeconds());
+                    if (properties.isAsyncIndexingEnabled()) {
+                        indexDAO.asyncIndexWorkflow(
+                                new WorkflowSummary(workflowModel.toWorkflow()));
+                    } else {
+                        indexDAO.indexWorkflow(new WorkflowSummary(workflowModel.toWorkflow()));
+                    }
+                    return workflowModel.getWorkflowId();
+                });
     }
 
     private void externalizeTaskData(TaskModel taskModel) {
@@ -489,6 +499,12 @@ public class ExecutionDAOFacade {
     }
 
     public List<TaskModel> createTasks(List<TaskModel> tasks) {
+        tasks.forEach(
+                task -> {
+                    if (task.getTenantId() == null) {
+                        task.setTenantId(TenantContext.getTenantId());
+                    }
+                });
         tasks.forEach(this::externalizeTaskData);
         return executionDAO.createTasks(tasks);
     }

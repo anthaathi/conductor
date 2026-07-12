@@ -32,13 +32,17 @@ import io.orkes.conductor.dao.archive.SchedulerArchivalDAO;
 import io.orkes.conductor.dao.archive.SchedulerSearchQuery;
 import io.orkes.conductor.scheduler.model.WorkflowScheduleExecutionModel;
 
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
+
 /**
  * Cassandra implementation of {@link SchedulerArchivalDAO}.
  *
- * <p>Extends {@link CassandraBaseDAO} for session/properties management. Archival execution records
- * are stored in {@code scheduler_archival_executions} with schedule_name as the partition key and
- * scheduled_time as a clustering column for efficient per-schedule queries sorted by time. A
- * secondary lookup table {@code scheduler_archival_by_id} supports fetches by execution_id.
+ * <p>Extends {@link CassandraBaseDAO} for session/properties management. Archival records are
+ * tenant-scoped: {@code tenant_id} is the first column of every partition key and every statement
+ * binds {@link org.conductoross.conductor.core.tenant.TenantContext#getTenantId()}. The primary
+ * table is partitioned by {@code (tenant_id, schedule_name)}; the by-id lookup by {@code
+ * (tenant_id, execution_id)}. Like the other Cassandra tables these are CREATE TABLE IF NOT EXISTS,
+ * so legacy pre-tenant tables are not mutated automatically.
  */
 public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
         implements SchedulerArchivalDAO {
@@ -48,6 +52,7 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
 
     private static final String TABLE_ARCHIVAL = "scheduler_archival_executions";
     private static final String TABLE_ARCHIVAL_BY_ID = "scheduler_archival_by_id";
+    private static final String TENANT_ID = "tenant_id";
 
     // Max rows per UNLOGGED batch during cleanup. Each row produces 2 mutations
     // (archival + by_id), so 100 rows = 200 mutations — well within Cassandra's
@@ -77,13 +82,16 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
     }
 
     private void ensureTables() {
-        // Primary table: partitioned by schedule_name, clustered by scheduled_time DESC
+        String ks = properties.getKeyspace();
+        // Primary table: partitioned by (tenant_id, schedule_name), clustered by scheduled_time
+        // DESC
         session.execute(
                 "CREATE TABLE IF NOT EXISTS "
-                        + properties.getKeyspace()
+                        + ks
                         + "."
                         + TABLE_ARCHIVAL
                         + " ("
+                        + "tenant_id text,"
                         + "schedule_name text,"
                         + "scheduled_time bigint,"
                         + "execution_id text,"
@@ -94,17 +102,18 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                         + "state text,"
                         + "execution_time bigint,"
                         + "start_workflow_request text,"
-                        + "PRIMARY KEY ((schedule_name), scheduled_time, execution_id)"
+                        + "PRIMARY KEY ((tenant_id, schedule_name), scheduled_time, execution_id)"
                         + ") WITH CLUSTERING ORDER BY (scheduled_time DESC, execution_id ASC)");
 
         // Lookup table for getExecutionById
         session.execute(
                 "CREATE TABLE IF NOT EXISTS "
-                        + properties.getKeyspace()
+                        + ks
                         + "."
                         + TABLE_ARCHIVAL_BY_ID
                         + " ("
-                        + "execution_id text PRIMARY KEY,"
+                        + "tenant_id text,"
+                        + "execution_id text,"
                         + "schedule_name text,"
                         + "workflow_name text,"
                         + "workflow_id text,"
@@ -113,78 +122,85 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                         + "state text,"
                         + "scheduled_time bigint,"
                         + "execution_time bigint,"
-                        + "start_workflow_request text"
+                        + "start_workflow_request text,"
+                        + "PRIMARY KEY (tenant_id, execution_id)"
                         + ")");
     }
 
     private void prepareStatements() {
+        String ks = properties.getKeyspace();
         upsertArchivalStmt =
                 session.prepare(
                         "INSERT INTO "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL
-                                + " (schedule_name, scheduled_time, execution_id, workflow_name, workflow_id,"
-                                + " reason, stack_trace, state, execution_time, start_workflow_request)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                                + " (tenant_id, schedule_name, scheduled_time, execution_id, workflow_name,"
+                                + " workflow_id, reason, stack_trace, state, execution_time,"
+                                + " start_workflow_request)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         upsertByIdStmt =
                 session.prepare(
                         "INSERT INTO "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL_BY_ID
-                                + " (execution_id, schedule_name, workflow_name, workflow_id,"
-                                + " reason, stack_trace, state, scheduled_time, execution_time, start_workflow_request)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                                + " (tenant_id, execution_id, schedule_name, workflow_name, workflow_id,"
+                                + " reason, stack_trace, state, scheduled_time, execution_time,"
+                                + " start_workflow_request)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         selectByIdStmt =
                 session.prepare(
                         "SELECT * FROM "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL_BY_ID
-                                + " WHERE execution_id = ?");
+                                + " WHERE tenant_id = ? AND execution_id = ?");
         selectByScheduleStmt =
                 session.prepare(
                         "SELECT * FROM "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL
-                                + " WHERE schedule_name = ?");
+                                + " WHERE tenant_id = ? AND schedule_name = ?");
         deleteByScheduleAndTimeStmt =
                 session.prepare(
                         "DELETE FROM "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL
-                                + " WHERE schedule_name = ? AND scheduled_time = ? AND execution_id = ?");
+                                + " WHERE tenant_id = ? AND schedule_name = ? AND scheduled_time = ?"
+                                + " AND execution_id = ?");
         deleteByIdStmt =
                 session.prepare(
                         "DELETE FROM "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL_BY_ID
-                                + " WHERE execution_id = ?");
+                                + " WHERE tenant_id = ? AND execution_id = ?");
         countByScheduleStmt =
                 session.prepare(
                         "SELECT COUNT(*) FROM "
-                                + properties.getKeyspace()
+                                + ks
                                 + "."
                                 + TABLE_ARCHIVAL
-                                + " WHERE schedule_name = ?");
+                                + " WHERE tenant_id = ? AND schedule_name = ?");
     }
 
     @Override
     public void saveExecutionRecord(WorkflowScheduleExecutionModel model) {
-        Monitors.recordDaoRequests(DAO_NAME, "saveArchivalRecord", "n/a", "n/a");
+        recordRequests("saveArchivalRecord");
         String swrJson = serializeStartWorkflowRequest(model.getStartWorkflowRequest());
         String stateStr = model.getState() != null ? model.getState().name() : null;
         long scheduledTime = model.getScheduledTime() != null ? model.getScheduledTime() : 0L;
         long executionTime = model.getExecutionTime() != null ? model.getExecutionTime() : 0L;
+        String tenant = getTenantId();
 
         // Write to both tables
         BatchStatement batch = new BatchStatement(BatchStatement.Type.LOGGED);
         batch.add(
                 upsertArchivalStmt.bind(
+                        tenant,
                         model.getScheduleName(),
                         scheduledTime,
                         model.getExecutionId(),
@@ -197,6 +213,7 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                         swrJson));
         batch.add(
                 upsertByIdStmt.bind(
+                        tenant,
                         model.getExecutionId(),
                         model.getScheduleName(),
                         model.getWorkflowName(),
@@ -213,33 +230,39 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
     @Override
     public SearchResult<String> searchScheduledExecutions(
             String query, String freeText, int start, int count, List<String> sort) {
-        Monitors.recordDaoRequests(DAO_NAME, "searchScheduledExecutions", "n/a", "n/a");
+        recordRequests("searchScheduledExecutions");
 
         SchedulerSearchQuery parsed = SchedulerSearchQuery.parse(query);
 
-        // Determine which schedule names to query
+        // Determine which schedule names to query (tenant-scoped)
         List<String> targetScheduleNames;
         if (parsed.hasScheduleNames()) {
             targetScheduleNames = parsed.getScheduleNames();
         } else {
-            // Get all distinct schedule names from the partitioned table
+            // Get all distinct schedule partitions for the current tenant. SELECT DISTINCT over the
+            // full partition key (tenant_id, schedule_name) returns one row per partition; filter
+            // to
+            // the current tenant in memory.
             List<Row> distinctRows =
                     session.execute(
-                                    "SELECT DISTINCT schedule_name FROM "
+                                    "SELECT DISTINCT tenant_id, schedule_name FROM "
                                             + properties.getKeyspace()
                                             + "."
                                             + TABLE_ARCHIVAL)
                             .all();
+            String tenant = getTenantId();
             targetScheduleNames =
                     distinctRows.stream()
+                            .filter(r -> tenant.equals(r.getString(TENANT_ID)))
                             .map(r -> r.getString("schedule_name"))
                             .collect(Collectors.toList());
         }
 
         // Collect rows from each schedule partition
+        String tenant = getTenantId();
         List<WorkflowScheduleExecutionModel> allModels = new ArrayList<>();
         for (String scheduleName : targetScheduleNames) {
-            List<Row> rows = session.execute(selectByScheduleStmt.bind(scheduleName)).all();
+            List<Row> rows = session.execute(selectByScheduleStmt.bind(tenant, scheduleName)).all();
             for (Row row : rows) {
                 allModels.add(rowToModel(row));
             }
@@ -321,7 +344,7 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
     @Override
     public Map<String, WorkflowScheduleExecutionModel> getExecutionsByIds(
             Set<String> executionIds) {
-        Monitors.recordDaoRequests(DAO_NAME, "getExecutionsByIds", "n/a", "n/a");
+        recordRequests("getExecutionsByIds");
         if (executionIds == null || executionIds.isEmpty()) {
             return new HashMap<>();
         }
@@ -330,8 +353,8 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                         + properties.getKeyspace()
                         + "."
                         + TABLE_ARCHIVAL_BY_ID
-                        + " WHERE execution_id IN ?";
-        ResultSet rs = session.execute(cql, new ArrayList<>(executionIds));
+                        + " WHERE tenant_id = ? AND execution_id IN ?";
+        ResultSet rs = session.execute(cql, getTenantId(), new ArrayList<>(executionIds));
         Map<String, WorkflowScheduleExecutionModel> result = new HashMap<>();
         for (Row row : rs) {
             WorkflowScheduleExecutionModel model = rowToModel(row);
@@ -342,33 +365,40 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
 
     @Override
     public WorkflowScheduleExecutionModel getExecutionById(String executionId) {
-        Monitors.recordDaoRequests(DAO_NAME, "getExecutionById", "n/a", "n/a");
-        Row row = session.execute(selectByIdStmt.bind(executionId)).one();
+        recordRequests("getExecutionById");
+        Row row = session.execute(selectByIdStmt.bind(getTenantId(), executionId)).one();
         return row == null ? null : rowToModel(row);
     }
 
     @Override
     public void cleanupOldRecords(int archivalMaxRecords, int archivalMaxRecordThreshold) {
-        Monitors.recordDaoRequests(DAO_NAME, "cleanupOldRecords", "n/a", "n/a");
-        // Get all distinct schedule names from the by-id table
+        recordRequests("cleanupOldRecords");
+        String tenant = getTenantId();
+        // Get all distinct schedule partitions for the current tenant
         List<Row> allRows =
                 session.execute(
-                                "SELECT DISTINCT schedule_name FROM "
+                                "SELECT DISTINCT tenant_id, schedule_name FROM "
                                         + properties.getKeyspace()
                                         + "."
                                         + TABLE_ARCHIVAL)
                         .all();
         Set<String> scheduleNames =
-                allRows.stream().map(r -> r.getString("schedule_name")).collect(Collectors.toSet());
+                allRows.stream()
+                        .filter(r -> tenant.equals(r.getString(TENANT_ID)))
+                        .map(r -> r.getString("schedule_name"))
+                        .collect(Collectors.toSet());
 
         for (String scheduleName : scheduleNames) {
-            long count = session.execute(countByScheduleStmt.bind(scheduleName)).one().getLong(0);
+            long count =
+                    session.execute(countByScheduleStmt.bind(tenant, scheduleName))
+                            .one()
+                            .getLong(0);
             if (count <= archivalMaxRecordThreshold) {
                 continue;
             }
 
             // Fetch all rows for this schedule (ordered by scheduled_time DESC from clustering)
-            List<Row> rows = session.execute(selectByScheduleStmt.bind(scheduleName)).all();
+            List<Row> rows = session.execute(selectByScheduleStmt.bind(tenant, scheduleName)).all();
             if (rows.size() <= archivalMaxRecords) {
                 continue;
             }
@@ -382,10 +412,11 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                 for (Row row : toDelete.subList(i, end)) {
                     batch.add(
                             deleteByScheduleAndTimeStmt.bind(
+                                    tenant,
                                     scheduleName,
                                     row.getLong("scheduled_time"),
                                     row.getString("execution_id")));
-                    batch.add(deleteByIdStmt.bind(row.getString("execution_id")));
+                    batch.add(deleteByIdStmt.bind(tenant, row.getString("execution_id")));
                 }
                 session.execute(batch);
             }
@@ -394,6 +425,10 @@ public class CassandraSchedulerArchivalDAO extends CassandraBaseDAO
                     toDelete.size(),
                     scheduleName);
         }
+    }
+
+    private void recordRequests(String action) {
+        Monitors.recordDaoRequests(DAO_NAME, action, "n/a", "n/a");
     }
 
     private WorkflowScheduleExecutionModel rowToModel(Row row) {

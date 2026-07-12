@@ -34,15 +34,19 @@ import static com.netflix.conductor.cassandra.util.Constants.ENTITY_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.EVENT_EXECUTION_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_NAME_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FILE_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FILE_JSON_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.HANDLERS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.MESSAGE_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.PAYLOAD_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.SHARD_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_EXECUTIONS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_HANDLERS;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_FILE_METADATA;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_DEFS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_DEF_LIMIT;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_LOOKUP;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_TENANTS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_WORKFLOWS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_WORKFLOW_DEFS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_WORKFLOW_DEFS_INDEX;
@@ -50,6 +54,10 @@ import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFINITION_KEY
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEF_NAME_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TASK_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANTS_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANT_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANT_NAME_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANT_PAYLOAD_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TOTAL_PARTITIONS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TOTAL_TASKS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEFINITION_KEY;
@@ -124,6 +132,13 @@ public abstract class CassandraBaseDAO {
         try {
             if (!initialized) {
                 session.execute(getCreateKeyspaceStatement());
+                // Multi-tenant schema: every tenant-scoped table below includes tenant_id in its
+                // partition key. CREATE TABLE IF NOT EXISTS does NOT alter an existing table, so
+                // deployments upgrading from a pre-tenant schema keep their old tenantless tables
+                // unchanged. Operators must run a manual migration (create the new tenant-scoped
+                // tables, backfill existing rows with tenant_id='default', cut over reads/writes)
+                // and then drop the legacy tables when ready. Legacy tables are never dropped
+                // automatically by this code.
                 session.execute(getCreateWorkflowsTableStatement());
                 session.execute(getCreateTaskLookupTableStatement());
                 session.execute(getCreateTaskDefLimitTableStatement());
@@ -132,6 +147,8 @@ public abstract class CassandraBaseDAO {
                 session.execute(getCreateTaskDefsTableStatement());
                 session.execute(getCreateEventHandlersTableStatement());
                 session.execute(getCreateEventExecutionsTableStatement());
+                session.execute(getCreateTenantsTableStatement());
+                session.execute(getCreateFileMetadataTableStatement());
                 LOGGER.info(
                         "{} initialization complete! Tables created!", getClass().getSimpleName());
                 initialized = true;
@@ -140,6 +157,16 @@ public abstract class CassandraBaseDAO {
             LOGGER.error("Error initializing and setting up keyspace and table in cassandra", e);
             throw e;
         }
+    }
+
+    private String getCreateTenantsTableStatement() {
+        return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_TENANTS)
+                .ifNotExists()
+                .addPartitionKey(TENANTS_KEY, DataType.text())
+                .addClusteringColumn(TENANT_ID_KEY, DataType.text())
+                .addColumn(TENANT_NAME_KEY, DataType.text())
+                .addColumn(TENANT_PAYLOAD_KEY, DataType.text())
+                .getQueryString();
     }
 
     private String getCreateKeyspaceStatement() {
@@ -159,6 +186,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateWorkflowsTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_WORKFLOWS)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(WORKFLOW_ID_KEY, DataType.uuid())
                 .addPartitionKey(SHARD_ID_KEY, DataType.cint())
                 .addClusteringColumn(ENTITY_KEY, DataType.text())
@@ -172,6 +200,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateTaskLookupTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_TASK_LOOKUP)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(TASK_ID_KEY, DataType.uuid())
                 .addColumn(WORKFLOW_ID_KEY, DataType.uuid())
                 .getQueryString();
@@ -180,6 +209,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateTaskDefLimitTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_TASK_DEF_LIMIT)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(TASK_DEF_NAME_KEY, DataType.text())
                 .addClusteringColumn(TASK_ID_KEY, DataType.uuid())
                 .addColumn(WORKFLOW_ID_KEY, DataType.uuid())
@@ -189,6 +219,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateWorkflowDefsTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_WORKFLOW_DEFS)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(WORKFLOW_DEF_NAME_KEY, DataType.text())
                 .addClusteringColumn(WORKFLOW_VERSION_KEY, DataType.cint())
                 .addColumn(WORKFLOW_DEFINITION_KEY, DataType.text())
@@ -198,6 +229,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateWorkflowDefsIndexTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_WORKFLOW_DEFS_INDEX)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(WORKFLOW_DEF_INDEX_KEY, DataType.text())
                 .addClusteringColumn(WORKFLOW_DEF_NAME_VERSION_KEY, DataType.text())
                 .addColumn(WORKFLOW_DEF_INDEX_VALUE, DataType.text())
@@ -207,6 +239,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateTaskDefsTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_TASK_DEFS)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(TASK_DEFS_KEY, DataType.text())
                 .addClusteringColumn(TASK_DEF_NAME_KEY, DataType.text())
                 .addColumn(TASK_DEFINITION_KEY, DataType.text())
@@ -216,6 +249,7 @@ public abstract class CassandraBaseDAO {
     private String getCreateEventHandlersTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_EVENT_HANDLERS)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(HANDLERS_KEY, DataType.text())
                 .addClusteringColumn(EVENT_HANDLER_NAME_KEY, DataType.text())
                 .addColumn(EVENT_HANDLER_KEY, DataType.text())
@@ -225,10 +259,24 @@ public abstract class CassandraBaseDAO {
     private String getCreateEventExecutionsTableStatement() {
         return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_EVENT_EXECUTIONS)
                 .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
                 .addPartitionKey(MESSAGE_ID_KEY, DataType.text())
                 .addPartitionKey(EVENT_HANDLER_NAME_KEY, DataType.text())
                 .addClusteringColumn(EVENT_EXECUTION_ID_KEY, DataType.text())
                 .addColumn(PAYLOAD_KEY, DataType.text())
+                .getQueryString();
+    }
+
+    // Tenant-scoped file metadata table. Like the other tenant tables above, this only
+    // creates the table on fresh deployments; existing deployments need a manual migration.
+    private String getCreateFileMetadataTableStatement() {
+        return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_FILE_METADATA)
+                .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
+                .addPartitionKey(FILE_ID_KEY, DataType.text())
+                .addColumn(FILE_JSON_KEY, DataType.text())
+                .addColumn(WORKFLOW_ID_KEY, DataType.text())
+                .addColumn(TASK_ID_KEY, DataType.text())
                 .getQueryString();
     }
 

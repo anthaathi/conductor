@@ -35,6 +35,7 @@ export const saveToLocalStorage = async (
       firstWorkflowExecuted: context.firstWorkflowExecuted,
       dismissedMessages: context.dismissedMessages,
       dismissAllMessages: context.dismissAllMessages,
+      activeTenantId: context.activeTenantId,
     };
     window.localStorage.setItem(
       USER_SETTINGS_STORAGE_KEY,

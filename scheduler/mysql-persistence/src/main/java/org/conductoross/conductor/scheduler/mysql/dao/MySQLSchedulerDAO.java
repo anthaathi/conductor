@@ -20,6 +20,7 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.run.SearchResult;
@@ -41,7 +42,8 @@ import io.orkes.conductor.scheduler.model.WorkflowScheduleModel;
  * CONFLICT}). Schedules and execution records are stored as JSON blobs in {@code scheduler} and
  * {@code scheduler_execution} tables respectively.
  *
- * <p>Managed by Flyway ({@code db/migration_scheduler_mysql}).
+ * <p>Every read/write is scoped to the current {@link TenantContext}; schedule identity is unique
+ * per tenant. Managed by Flyway ({@code db/migration_scheduler_mysql}).
  */
 public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
 
@@ -59,14 +61,15 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
                 tx -> {
                     execute(
                             tx,
-                            "INSERT INTO scheduler (scheduler_name, workflow_name, json_data, next_run_time) "
-                                    + "VALUES (?, ?, ?, ?) "
+                            "INSERT INTO scheduler (tenant_id, scheduler_name, workflow_name, json_data, next_run_time) "
+                                    + "VALUES (?, ?, ?, ?, ?) "
                                     + "ON DUPLICATE KEY UPDATE "
                                     + "    workflow_name = VALUES(workflow_name), "
                                     + "    json_data = VALUES(json_data), "
                                     + "    next_run_time = VALUES(next_run_time)",
                             q -> {
-                                q.addParameter(schedule.getName())
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(schedule.getName())
                                         .addParameter(
                                                 schedule.getStartWorkflowRequest() != null
                                                         ? schedule.getStartWorkflowRequest()
@@ -80,34 +83,46 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
                     // via setNextRunTimeInEpoch after recomputing the schedule.
                     execute(
                             tx,
-                            "DELETE FROM scheduler_next_run WHERE `key` = ?",
-                            q -> q.addParameter(schedule.getName()).executeDelete());
+                            "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND `key` = ?",
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(schedule.getName())
+                                            .executeDelete());
                 });
     }
 
     @Override
     public WorkflowScheduleModel findScheduleByName(String name) {
         Monitors.recordDaoRequests(DAO_NAME, "findScheduleByName", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler WHERE scheduler_name = ?";
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?";
         return queryWithTransaction(
-                sql, q -> q.addParameter(name).executeAndFetchFirst(WorkflowScheduleModel.class));
+                sql,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(WorkflowScheduleModel.class));
     }
 
     @Override
     public List<WorkflowScheduleModel> getAllSchedules() {
         Monitors.recordDaoRequests(DAO_NAME, "getAllSchedules", "n/a", "n/a");
         return queryWithTransaction(
-                "SELECT json_data FROM scheduler",
-                q -> q.executeAndFetch(WorkflowScheduleModel.class));
+                "SELECT json_data FROM scheduler WHERE tenant_id = ?",
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(WorkflowScheduleModel.class));
     }
 
     @Override
     public List<WorkflowScheduleModel> findAllSchedules(String workflowName) {
         Monitors.recordDaoRequests(DAO_NAME, "findAllSchedules", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler WHERE workflow_name = ?";
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND workflow_name = ?";
         return queryWithTransaction(
                 sql,
-                q -> q.addParameter(workflowName).executeAndFetch(WorkflowScheduleModel.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(workflowName)
+                                .executeAndFetch(WorkflowScheduleModel.class));
     }
 
     @Override
@@ -119,10 +134,11 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
         String placeholders = Query.generateInBindings(names.size());
         List<WorkflowScheduleModel> schedules =
                 queryWithTransaction(
-                        "SELECT json_data FROM scheduler WHERE scheduler_name IN ("
+                        "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name IN ("
                                 + placeholders
                                 + ")",
                         q -> {
+                            q.addParameter(TenantContext.getTenantId());
                             for (String name : names) {
                                 q.addParameter(name);
                             }
@@ -142,16 +158,25 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
                 tx -> {
                     execute(
                             tx,
-                            "DELETE FROM scheduler_execution WHERE schedule_name = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler_execution WHERE tenant_id = ? AND schedule_name = ?",
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(name)
+                                            .executeDelete());
                     execute(
                             tx,
-                            "DELETE FROM scheduler_next_run WHERE `key` = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND `key` = ?",
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(name)
+                                            .executeDelete());
                     execute(
                             tx,
-                            "DELETE FROM scheduler WHERE scheduler_name = ?",
-                            q -> q.addParameter(name).executeDelete());
+                            "DELETE FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?",
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(name)
+                                            .executeDelete());
                 });
     }
 
@@ -159,15 +184,16 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
     public void saveExecutionRecord(WorkflowScheduleExecutionModel execution) {
         Monitors.recordDaoRequests(DAO_NAME, "saveExecutionRecord", "n/a", "n/a");
         String sql =
-                "INSERT INTO scheduler_execution (execution_id, schedule_name, state, json_data) "
-                        + "VALUES (?, ?, ?, ?) "
+                "INSERT INTO scheduler_execution (tenant_id, execution_id, schedule_name, state, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?) "
                         + "ON DUPLICATE KEY UPDATE "
                         + "    state     = VALUES(state), "
                         + "    json_data = VALUES(json_data)";
         executeWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(execution.getExecutionId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(execution.getExecutionId())
                                 .addParameter(execution.getScheduleName())
                                 .addParameter(
                                         execution.getState() != null
@@ -180,11 +206,13 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
     @Override
     public WorkflowScheduleExecutionModel readExecutionRecord(String executionId) {
         Monitors.recordDaoRequests(DAO_NAME, "readExecutionRecord", "n/a", "n/a");
-        String sql = "SELECT json_data FROM scheduler_execution WHERE execution_id = ?";
+        String sql =
+                "SELECT json_data FROM scheduler_execution WHERE tenant_id = ? AND execution_id = ?";
         return queryWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(executionId)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(executionId)
                                 .executeAndFetchFirst(WorkflowScheduleExecutionModel.class));
     }
 
@@ -192,25 +220,33 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
     public void removeExecutionRecord(String executionId) {
         Monitors.recordDaoRequests(DAO_NAME, "removeExecutionRecord", "n/a", "n/a");
         executeWithTransaction(
-                "DELETE FROM scheduler_execution WHERE execution_id = ?",
-                q -> q.addParameter(executionId).executeDelete());
+                "DELETE FROM scheduler_execution WHERE tenant_id = ? AND execution_id = ?",
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(executionId)
+                                .executeDelete());
     }
 
     @Override
     public List<String> getPendingExecutionRecordIds() {
         Monitors.recordDaoRequests(DAO_NAME, "getPendingExecutionRecordIds", "n/a", "n/a");
         return queryWithTransaction(
-                "SELECT execution_id FROM scheduler_execution WHERE state = 'POLLED'",
-                q -> q.executeScalarList(String.class));
+                "SELECT execution_id FROM scheduler_execution WHERE tenant_id = ? AND state = 'POLLED'",
+                q -> q.addParameter(TenantContext.getTenantId()).executeScalarList(String.class));
     }
 
     @Override
     public long getNextRunTimeInEpoch(String scheduleName) {
         Monitors.recordDaoRequests(DAO_NAME, "getNextRunTimeInEpoch", "n/a", "n/a");
-        String sql = "SELECT epoch_millis FROM scheduler_next_run WHERE `key` = ?";
+        String sql =
+                "SELECT epoch_millis FROM scheduler_next_run WHERE tenant_id = ? AND `key` = ?";
         Long result =
                 queryWithTransaction(
-                        sql, q -> q.addParameter(scheduleName).executeAndFetchFirst(Long.class));
+                        sql,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(scheduleName)
+                                        .executeAndFetchFirst(Long.class));
         return result != null ? result : -1L;
     }
 
@@ -220,9 +256,13 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
         // Upsert into scheduler_next_run so any key is accepted: schedule names (single-cron) and
         // JSON payload strings like {"name":"s","cron":"...","id":0} (multi-cron) both work.
         executeWithTransaction(
-                "INSERT INTO scheduler_next_run (`key`, epoch_millis) VALUES (?, ?) "
+                "INSERT INTO scheduler_next_run (tenant_id, `key`, epoch_millis) VALUES (?, ?, ?) "
                         + "ON DUPLICATE KEY UPDATE epoch_millis = VALUES(epoch_millis)",
-                q -> q.addParameter(scheduleName).addParameter(epochMillis).executeUpdate());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(scheduleName)
+                                .addParameter(epochMillis)
+                                .executeUpdate());
     }
 
     @Override
@@ -236,10 +276,14 @@ public class MySQLSchedulerDAO extends MySQLBaseDAO implements SchedulerDAO {
             List<String> sortOptions) {
 
         Monitors.recordDaoRequests(DAO_NAME, "searchSchedules", "n/a", "n/a");
-        StringBuilder sql = new StringBuilder("SELECT json_data FROM scheduler WHERE 1=1");
-        StringBuilder countSql = new StringBuilder("SELECT COUNT(*) FROM scheduler WHERE 1=1");
+        StringBuilder sql =
+                new StringBuilder("SELECT json_data FROM scheduler WHERE tenant_id = ?");
+        StringBuilder countSql =
+                new StringBuilder("SELECT COUNT(*) FROM scheduler WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
         List<Object> countParams = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
+        countParams.add(TenantContext.getTenantId());
 
         if (workflowName != null && !workflowName.isEmpty()) {
             sql.append(" AND workflow_name = ?");

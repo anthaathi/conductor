@@ -29,6 +29,7 @@ import {
   getModelIconPath,
 } from "./agentExecutionUtils";
 import { toolCategoryForPanel } from "utils/agentTaskCategory";
+import { fetchWithContext, fetchContextNonHook } from "plugins/fetch";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1531,16 +1532,20 @@ function useSubAgentDef(run: AgentRunData | undefined): {
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    fetch(`/api/agent/executions/${run.subWorkflowId}/full`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((exec: any) => {
+    fetchWithContext(
+      `agent/executions/${run.subWorkflowId}/full`,
+      fetchContextNonHook(),
+      {},
+      false,
+      false,
+    )
+      .then((exec) => {
         if (!exec || cancelled) return;
         const agentDef = exec.workflowDefinition?.metadata?.agentDef as
           | Record<string, unknown>
           | undefined;
-        const model = (exec.tasks as any[] | undefined)?.find(
-          (t: any) => t.taskType === "LLM_CHAT_COMPLETE",
+        const model = (exec.tasks as Array<{ taskType?: string; inputData?: { model?: string } }> | undefined)?.find(
+          (t) => t.taskType === "LLM_CHAT_COMPLETE",
         )?.inputData?.model as string | undefined;
         if (!cancelled) setData({ model, agentDef });
       })

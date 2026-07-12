@@ -15,6 +15,7 @@ package com.netflix.conductor.redis.dao;
 import java.io.IOException;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 
 import com.netflix.conductor.core.config.ConductorProperties;
 import com.netflix.conductor.metrics.Monitors;
@@ -62,6 +63,17 @@ public class BaseDynoDAO {
             namespacedKey.append(nsValue).append(NAMESPACE_SEP);
         }
         return StringUtils.removeEnd(namespacedKey.toString(), NAMESPACE_SEP);
+    }
+
+    protected String tenantScopedNsKey(String... nsValues) {
+        if (TenantContext.DEFAULT_TENANT_ID.equals(TenantContext.getTenantId())) {
+            // Preserve access to pre-tenancy Redis data as the deterministic default tenant.
+            return nsKey(nsValues);
+        }
+        String[] tenantValues = new String[nsValues.length + 1];
+        tenantValues[0] = TenantContext.getTenantId();
+        System.arraycopy(nsValues, 0, tenantValues, 1, nsValues.length);
+        return nsKey(tenantValues);
     }
 
     public JedisProxy getDyno() {

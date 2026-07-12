@@ -35,7 +35,8 @@ import com.datastax.driver.core.exceptions.DriverException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_KEY;
-import static com.netflix.conductor.cassandra.util.Constants.HANDLERS_KEY;
+
+import static org.conductoross.conductor.core.tenant.TenantContext.getTenantId;
 
 @Trace
 public class CassandraEventHandlerDAO extends CassandraBaseDAO implements EventHandlerDAO {
@@ -79,7 +80,7 @@ public class CassandraEventHandlerDAO extends CassandraBaseDAO implements EventH
     public void removeEventHandler(String name) {
         try {
             recordCassandraDaoRequests("removeEventHandler");
-            session.execute(deleteEventHandlerStatement.bind(name));
+            session.execute(deleteEventHandlerStatement.bind(getTenantId(), name));
         } catch (Exception e) {
             Monitors.error(CLASS_NAME, "removeEventHandler");
             String errorMsg = String.format("Failed to remove event handler: %s", name);
@@ -111,7 +112,7 @@ public class CassandraEventHandlerDAO extends CassandraBaseDAO implements EventH
     private List<EventHandler> getAllEventHandlersFromDB() {
         try {
             ResultSet resultSet =
-                    session.execute(selectAllEventHandlersStatement.bind(HANDLERS_KEY));
+                    session.execute(selectAllEventHandlersStatement.bind(getTenantId()));
             List<Row> rows = resultSet.all();
             if (rows.size() == 0) {
                 LOGGER.info("No event handlers were found.");
@@ -132,7 +133,9 @@ public class CassandraEventHandlerDAO extends CassandraBaseDAO implements EventH
     private void insertOrUpdateEventHandler(EventHandler eventHandler) {
         try {
             String handler = toJson(eventHandler);
-            session.execute(insertEventHandlerStatement.bind(eventHandler.getName(), handler));
+            session.execute(
+                    insertEventHandlerStatement.bind(
+                            getTenantId(), eventHandler.getName(), handler));
             recordCassandraDaoRequests("storeEventHandler");
             recordCassandraDaoPayloadSize("storeEventHandler", handler.length(), "n/a", "n/a");
         } catch (DriverException e) {

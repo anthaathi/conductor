@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 
 import com.netflix.conductor.common.metadata.workflow.WorkflowClassifier;
 import com.netflix.conductor.postgres.config.PostgresProperties;
@@ -39,6 +40,8 @@ public class PostgresIndexQueryBuilder {
     private boolean allowJsonQueries;
 
     private boolean allowFullTextQueries;
+
+    private final String tenantId;
 
     private static final String[] VALID_FIELDS = {
         "workflow_id",
@@ -178,17 +181,19 @@ public class PostgresIndexQueryBuilder {
         this.sort = sort;
         this.allowFullTextQueries = properties.getAllowFullTextQueries();
         this.allowJsonQueries = properties.getAllowJsonQueries();
+        this.tenantId = TenantContext.getTenantId();
         this.parseQuery(query);
         this.parseFreeText(freeText);
     }
 
     public String getQuery() {
-        String queryString = "";
+        String queryString = " WHERE tenant_id = ?";
         List<Condition> validConditions =
                 conditions.stream().filter(c -> c.isValid()).collect(Collectors.toList());
         if (validConditions.size() > 0) {
             queryString =
-                    " WHERE "
+                    queryString
+                            + " AND "
                             + String.join(
                                     " AND ",
                                     validConditions.stream()
@@ -203,12 +208,13 @@ public class PostgresIndexQueryBuilder {
     }
 
     public String getCountQuery() {
-        String queryString = "";
+        String queryString = " WHERE tenant_id = ?";
         List<Condition> validConditions =
                 conditions.stream().filter(c -> c.isValid()).collect(Collectors.toList());
         if (validConditions.size() > 0) {
             queryString =
-                    " WHERE "
+                    queryString
+                            + " AND "
                             + String.join(
                                     " AND ",
                                     validConditions.stream()
@@ -219,6 +225,7 @@ public class PostgresIndexQueryBuilder {
     }
 
     public void addParameters(Query q) throws SQLException {
+        q.addParameter(tenantId);
         for (Condition condition : conditions) {
             condition.addParameter(q);
         }

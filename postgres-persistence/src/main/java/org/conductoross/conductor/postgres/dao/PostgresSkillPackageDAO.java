@@ -16,6 +16,7 @@ import java.util.Base64;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.dao.SkillPackageDAO;
 import org.springframework.retry.support.RetryTemplate;
 
@@ -27,14 +28,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class PostgresSkillPackageDAO extends PostgresBaseDAO implements SkillPackageDAO {
 
     private static final String UPSERT =
-            "INSERT INTO skill_package (handle, data, size_bytes, created_at) VALUES (?, ?, ?, ?) "
-                    + "ON CONFLICT (handle) DO UPDATE SET data = excluded.data, size_bytes = excluded.size_bytes";
+            "INSERT INTO skill_package (tenant_id, handle, data, size_bytes, created_at) VALUES (?, ?, ?, ?, ?) "
+                    + "ON CONFLICT (tenant_id, handle) DO UPDATE SET data = excluded.data, size_bytes = excluded.size_bytes";
 
-    private static final String SELECT = "SELECT data FROM skill_package WHERE handle = ?";
+    private static final String SELECT =
+            "SELECT data FROM skill_package WHERE tenant_id = ? AND handle = ?";
 
-    private static final String EXISTS = "SELECT 1 FROM skill_package WHERE handle = ?";
+    private static final String EXISTS =
+            "SELECT 1 FROM skill_package WHERE tenant_id = ? AND handle = ?";
 
-    private static final String DELETE = "DELETE FROM skill_package WHERE handle = ?";
+    private static final String DELETE =
+            "DELETE FROM skill_package WHERE tenant_id = ? AND handle = ?";
 
     public PostgresSkillPackageDAO(
             RetryTemplate retryTemplate, ObjectMapper objectMapper, DataSource dataSource) {
@@ -47,7 +51,8 @@ public class PostgresSkillPackageDAO extends PostgresBaseDAO implements SkillPac
         executeWithTransaction(
                 UPSERT,
                 q ->
-                        q.addParameter(handle)
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(handle)
                                 .addParameter(encoded)
                                 .addParameter((long) data.length)
                                 .addParameter(System.currentTimeMillis())
@@ -60,7 +65,8 @@ public class PostgresSkillPackageDAO extends PostgresBaseDAO implements SkillPac
                 queryWithTransaction(
                         SELECT,
                         q ->
-                                q.addParameter(handle)
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(handle)
                                         .executeAndFetch(rs -> rs.next() ? rs.getString(1) : null));
         return encoded == null ? null : Base64.getDecoder().decode(encoded);
     }
@@ -70,12 +76,20 @@ public class PostgresSkillPackageDAO extends PostgresBaseDAO implements SkillPac
         Boolean present =
                 queryWithTransaction(
                         EXISTS,
-                        q -> q.addParameter(handle).executeAndFetch(java.sql.ResultSet::next));
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(handle)
+                                        .executeAndFetch(java.sql.ResultSet::next));
         return Boolean.TRUE.equals(present);
     }
 
     @Override
     public void delete(String handle) {
-        executeWithTransaction(DELETE, q -> q.addParameter(handle).executeUpdate());
+        executeWithTransaction(
+                DELETE,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(handle)
+                                .executeUpdate());
     }
 }

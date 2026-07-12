@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.time.StopWatch;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -2546,6 +2547,7 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
             StartWorkflowInput input, WorkflowDef workflowDefinition, String workflowId) {
         WorkflowModel workflow = new WorkflowModel();
         workflow.setWorkflowId(workflowId);
+        workflow.setTenantId(TenantContext.getTenantId());
         workflow.setCorrelationId(input.getCorrelationId());
         workflow.setPriority(input.getPriority() == null ? 0 : input.getPriority());
         workflow.setWorkflowDefinition(workflowDefinition);

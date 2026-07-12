@@ -22,6 +22,7 @@ import {
   Typography,
 } from "@mui/material";
 import { CheckCircle, XCircle, CaretDown } from "@phosphor-icons/react";
+import { fetchWithContext, fetchContextNonHook } from "plugins/fetch";
 
 interface PendingTool {
   taskRefName?: string;
@@ -60,12 +61,15 @@ function usePendingTool(executionId: string): {
     let cancelled = false;
     const fetchStatus = async () => {
       try {
-        const res = await fetch(`/api/agent/${executionId}/status`);
-        if (!res.ok || cancelled) return;
-        const data: AgentStatusResponse = await res.json();
-        if (!cancelled) {
-          setPendingTool(data.isWaiting ? data.pendingTool : undefined);
-        }
+        const data: AgentStatusResponse | null = await fetchWithContext(
+          `agent/${executionId}/status`,
+          fetchContextNonHook(),
+          {},
+          false,
+          false,
+        ).catch(() => null);
+        if (cancelled || !data) return;
+        setPendingTool(data.isWaiting ? data.pendingTool : undefined);
       } catch {
         // ignore — panel shows a fallback when tool is undefined
       } finally {
@@ -85,15 +89,20 @@ async function callRespond(
   executionId: string,
   body: Record<string, unknown>,
 ): Promise<void> {
-  const res = await fetch(`/api/agent/${executionId}/respond`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
+  await fetchWithContext(
+    `agent/${executionId}/respond`,
+    fetchContextNonHook(),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    false,
+    false,
+  ).catch(async (res: Response) => {
     const text = await res.text().catch(() => "");
     throw new Error(`respond failed (${res.status}): ${text}`);
-  }
+  });
 }
 
 // ─── Approval form ────────────────────────────────────────────────────────────

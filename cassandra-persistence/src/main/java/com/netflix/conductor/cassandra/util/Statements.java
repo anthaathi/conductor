@@ -36,6 +36,7 @@ import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFINITION_KEY
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEF_NAME_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TASK_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.TENANT_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TOTAL_PARTITIONS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TOTAL_TASKS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEFINITION_KEY;
@@ -51,78 +52,91 @@ import static com.datastax.driver.core.querybuilder.QueryBuilder.eq;
 import static com.datastax.driver.core.querybuilder.QueryBuilder.set;
 
 /**
- * DML statements
+ * DML statements.
+ *
+ * <p>Every tenant-scoped statement binds {@code tenant_id} as the first bind marker of its
+ * partition-key predicate (for INSERT the first value, for SELECT/DELETE the first WHERE marker,
+ * for UPDATE the first WHERE marker after the SET markers). Callers bind {@code
+ * TenantContext.getTenantId()} in that position. Fixed partition literals ({@code task_defs},
+ * {@code handlers}, {@code workflow_def_version_index}) are inlined, not bound.
  *
  * <p><em>MetadataDAO</em>
  *
  * <ul>
- *   <li>INSERT INTO conductor.workflow_definitions (workflow_def_name,version,workflow_definition)
- *       VALUES (?,?,?) IF NOT EXISTS;
- *   <li>INSERT INTO conductor.workflow_defs_index
- *       (workflow_def_version_index,workflow_def_name_version, workflow_def_index_value) VALUES
- *       ('workflow_def_version_index',?,?);
- *   <li>INSERT INTO conductor.task_definitions (task_defs,task_def_name,task_definition) VALUES
- *       ('task_defs',?,?);
- *   <li>SELECT workflow_definition FROM conductor.workflow_definitions WHERE workflow_def_name=?
- *       AND version=?;
- *   <li>SELECT * FROM conductor.workflow_definitions WHERE workflow_def_name=?;
- *   <li>SELECT * FROM conductor.workflow_defs_index WHERE workflow_def_version_index=?;
- *   <li>SELECT task_definition FROM conductor.task_definitions WHERE task_defs='task_defs' AND
+ *   <li>INSERT INTO conductor.workflow_definitions (tenant_id,workflow_def_name,version,
+ *       workflow_definition) VALUES (?,?,?,?) IF NOT EXISTS;
+ *   <li>INSERT INTO conductor.workflow_defs_index (tenant_id,workflow_def_version_index,
+ *       workflow_def_name_version, workflow_def_index_value) VALUES
+ *       (?,'workflow_def_version_index',?,?);
+ *   <li>INSERT INTO conductor.task_definitions (tenant_id,task_defs,task_def_name, task_definition)
+ *       VALUES (?,'task_defs',?,?);
+ *   <li>SELECT workflow_definition FROM conductor.workflow_definitions WHERE tenant_id=? AND
+ *       workflow_def_name=? AND version=?;
+ *   <li>SELECT * FROM conductor.workflow_definitions WHERE tenant_id=? AND workflow_def_name=?;
+ *   <li>SELECT * FROM conductor.workflow_defs_index WHERE tenant_id=? AND
+ *       workflow_def_version_index='workflow_def_version_index';
+ *   <li>SELECT task_definition FROM conductor.task_definitions WHERE tenant_id=? AND
+ *       task_defs='task_defs' AND task_def_name=?;
+ *   <li>SELECT * FROM conductor.task_definitions WHERE tenant_id=? AND task_defs='task_defs';
+ *   <li>UPDATE conductor.workflow_definitions SET workflow_definition=? WHERE tenant_id=? AND
+ *       workflow_def_name=? AND version=?;
+ *   <li>DELETE FROM conductor.workflow_definitions WHERE tenant_id=? AND workflow_def_name=? AND
+ *       version=?;
+ *   <li>DELETE FROM conductor.workflow_defs_index WHERE tenant_id=? AND
+ *       workflow_def_version_index='workflow_def_version_index' AND workflow_def_name_version=?;
+ *   <li>DELETE FROM conductor.task_definitions WHERE tenant_id=? AND task_defs='task_defs' AND
  *       task_def_name=?;
- *   <li>SELECT * FROM conductor.task_definitions WHERE task_defs=?;
- *   <li>UPDATE conductor.workflow_definitions SET workflow_definition=? WHERE workflow_def_name=?
- *       AND version=?;
- *   <li>DELETE FROM conductor.workflow_definitions WHERE workflow_def_name=? AND version=?;
- *   <li>DELETE FROM conductor.workflow_defs_index WHERE workflow_def_version_index=? AND
- *       workflow_def_name_version=?;
- *   <li>DELETE FROM conductor.task_definitions WHERE task_defs='task_defs' AND task_def_name=?;
  * </ul>
  *
  * <em>ExecutionDAO</em>
  *
  * <ul>
- *   <li>INSERT INTO conductor.workflows
- *       (workflow_id,shard_id,task_id,entity,payload,total_tasks,total_partitions) VALUES
- *       (?,?,?,'workflow',?,?,?);
- *   <li>INSERT INTO conductor.workflows (workflow_id,shard_id,task_id,entity,payload) VALUES
- *       (?,?,?,'task',?);
+ *   <li>INSERT INTO conductor.workflows (tenant_id,workflow_id,shard_id,task_id,entity,payload,
+ *       total_tasks,total_partitions) VALUES (?,?,?,?,'workflow',?,?,?);
+ *   <li>INSERT INTO conductor.workflows (tenant_id,workflow_id,shard_id,task_id,entity,payload)
+ *       VALUES (?,?,?,?,'task',?);
  *   <li>INSERT INTO conductor.event_executions
- *       (message_id,event_handler_name,event_execution_id,payload) VALUES (?,?,?,?) IF NOT EXISTS;
- *   <li>SELECT total_tasks,total_partitions FROM conductor.workflows WHERE workflow_id=? AND
- *       shard_id=1;
- *   <li>SELECT payload FROM conductor.workflows WHERE workflow_id=? AND shard_id=? AND
- *       entity='task' AND task_id=?;
- *   <li>SELECT payload FROM conductor.workflows WHERE workflow_id=? AND shard_id=1 AND
- *       entity='workflow';
- *   <li>SELECT * FROM conductor.workflows WHERE workflow_id=? AND shard_id=?;
- *   <li>SELECT workflow_id FROM conductor.task_lookup WHERE task_id=?;
- *   <li>SELECT * FROM conductor.task_def_limit WHERE task_def_name=?;
- *   <li>SELECT * FROM conductor.event_executions WHERE message_id=? AND event_handler_name=?;
- *   <li>UPDATE conductor.workflows SET payload=? WHERE workflow_id=? AND shard_id=1 AND
- *       entity='workflow' AND task_id='';
- *   <li>UPDATE conductor.workflows SET total_tasks=? WHERE workflow_id=? AND shard_id=?;
- *   <li>UPDATE conductor.workflows SET total_partitions=?,total_tasks=? WHERE workflow_id=? AND
- *       shard_id=1;
- *   <li>UPDATE conductor.task_lookup SET workflow_id=? WHERE task_id=?;
- *   <li>UPDATE conductor.task_def_limit SET workflow_id=? WHERE task_def_name=? AND task_id=?;
- *   <li>UPDATE conductor.event_executions USING TTL ? SET payload=? WHERE message_id=? AND
- *       event_handler_name=? AND event_execution_id=?;
- *   <li>DELETE FROM conductor.workflows WHERE workflow_id=? AND shard_id=?;
- *   <li>DELETE FROM conductor.workflows WHERE workflow_id=? AND shard_id=? AND entity='task' AND
+ *       (tenant_id,message_id,event_handler_name,event_execution_id,payload) VALUES (?,?,?,?,?) IF
+ *       NOT EXISTS;
+ *   <li>SELECT total_tasks,total_partitions FROM conductor.workflows WHERE tenant_id=? AND
+ *       workflow_id=? AND shard_id=1;
+ *   <li>SELECT payload FROM conductor.workflows WHERE tenant_id=? AND workflow_id=? AND shard_id=?
+ *       AND entity='task' AND task_id=?;
+ *   <li>SELECT payload FROM conductor.workflows WHERE tenant_id=? AND workflow_id=? AND shard_id=1
+ *       AND entity='workflow';
+ *   <li>SELECT * FROM conductor.workflows WHERE tenant_id=? AND workflow_id=? AND shard_id=?;
+ *   <li>SELECT workflow_id FROM conductor.task_lookup WHERE tenant_id=? AND task_id=?;
+ *   <li>SELECT * FROM conductor.task_def_limit WHERE tenant_id=? AND task_def_name=?;
+ *   <li>SELECT * FROM conductor.event_executions WHERE tenant_id=? AND message_id=? AND
+ *       event_handler_name=?;
+ *   <li>UPDATE conductor.workflows SET payload=? WHERE tenant_id=? AND workflow_id=? AND shard_id=1
+ *       AND entity='workflow' AND task_id='';
+ *   <li>UPDATE conductor.workflows SET total_tasks=? WHERE tenant_id=? AND workflow_id=? AND
+ *       shard_id=?;
+ *   <li>UPDATE conductor.workflows SET total_partitions=?,total_tasks=? WHERE tenant_id=? AND
+ *       workflow_id=? AND shard_id=1;
+ *   <li>UPDATE conductor.task_lookup SET workflow_id=? WHERE tenant_id=? AND task_id=?;
+ *   <li>UPDATE conductor.task_def_limit SET workflow_id=? WHERE tenant_id=? AND task_def_name=? AND
  *       task_id=?;
- *   <li>DELETE FROM conductor.task_lookup WHERE task_id=?;
- *   <li>DELETE FROM conductor.task_def_limit WHERE task_def_name=? AND task_id=?;
- *   <li>DELETE FROM conductor.event_executions WHERE message_id=? AND event_handler_name=? AND
- *       event_execution_id=?;
+ *   <li>UPDATE conductor.event_executions USING TTL ? SET payload=? WHERE tenant_id=? AND
+ *       message_id=? AND event_handler_name=? AND event_execution_id=?;
+ *   <li>DELETE FROM conductor.workflows WHERE tenant_id=? AND workflow_id=? AND shard_id=?;
+ *   <li>DELETE FROM conductor.workflows WHERE tenant_id=? AND workflow_id=? AND shard_id=? AND
+ *       entity='task' AND task_id=?;
+ *   <li>DELETE FROM conductor.task_lookup WHERE tenant_id=? AND task_id=?;
+ *   <li>DELETE FROM conductor.task_def_limit WHERE tenant_id=? AND task_def_name=? AND task_id=?;
+ *   <li>DELETE FROM conductor.event_executions WHERE tenant_id=? AND message_id=? AND
+ *       event_handler_name=? AND event_execution_id=?;
  * </ul>
  *
  * <em>EventHandlerDAO</em>
  *
  * <ul>
- *   <li>INSERT INTO conductor.event_handlers (handlers,event_handler_name,event_handler) VALUES
- *       ('handlers',?,?);
- *   <li>SELECT * FROM conductor.event_handlers WHERE handlers=?;
- *   <li>DELETE FROM conductor.event_handlers WHERE handlers='handlers' AND event_handler_name=?;
+ *   <li>INSERT INTO conductor.event_handlers (tenant_id,handlers,event_handler_name, event_handler)
+ *       VALUES (?,'handlers',?,?);
+ *   <li>SELECT * FROM conductor.event_handlers WHERE tenant_id=? AND handlers='handlers';
+ *   <li>DELETE FROM conductor.event_handlers WHERE tenant_id=? AND handlers='handlers' AND
+ *       event_handler_name=?;
  * </ul>
  */
 public class Statements {
@@ -142,6 +156,7 @@ public class Statements {
      */
     public String getInsertWorkflowDefStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_WORKFLOW_DEFS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(WORKFLOW_DEF_NAME_KEY, bindMarker())
                 .value(WORKFLOW_VERSION_KEY, bindMarker())
                 .value(WORKFLOW_DEFINITION_KEY, bindMarker())
@@ -155,6 +170,7 @@ public class Statements {
      */
     public String getInsertWorkflowDefVersionIndexStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_WORKFLOW_DEFS_INDEX)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(WORKFLOW_DEF_INDEX_KEY, WORKFLOW_DEF_INDEX_KEY)
                 .value(WORKFLOW_DEF_NAME_VERSION_KEY, bindMarker())
                 .value(WORKFLOW_DEF_INDEX_VALUE, bindMarker())
@@ -166,6 +182,7 @@ public class Statements {
      */
     public String getInsertTaskDefStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_TASK_DEFS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(TASK_DEFS_KEY, TASK_DEFS_KEY)
                 .value(TASK_DEF_NAME_KEY, bindMarker())
                 .value(TASK_DEFINITION_KEY, bindMarker())
@@ -181,7 +198,8 @@ public class Statements {
     public String getSelectWorkflowDefStatement() {
         return QueryBuilder.select(WORKFLOW_DEFINITION_KEY)
                 .from(keyspace, TABLE_WORKFLOW_DEFS)
-                .where(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
                 .and(eq(WORKFLOW_VERSION_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -194,7 +212,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_WORKFLOW_DEFS)
-                .where(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
                 .getQueryString();
     }
 
@@ -206,7 +225,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_WORKFLOW_DEFS_INDEX)
-                .where(eq(WORKFLOW_DEF_INDEX_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_INDEX_KEY, WORKFLOW_DEF_INDEX_KEY))
                 .getQueryString();
     }
 
@@ -214,7 +234,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_WORKFLOW_DEFS_INDEX)
-                .where(eq(WORKFLOW_DEF_INDEX_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_INDEX_KEY, WORKFLOW_DEF_INDEX_KEY))
                 .getQueryString();
     }
 
@@ -225,7 +246,8 @@ public class Statements {
     public String getSelectTaskDefStatement() {
         return QueryBuilder.select(TASK_DEFINITION_KEY)
                 .from(keyspace, TABLE_TASK_DEFS)
-                .where(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
                 .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -238,7 +260,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_TASK_DEFS)
-                .where(eq(TASK_DEFS_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
                 .getQueryString();
     }
 
@@ -251,7 +274,8 @@ public class Statements {
     public String getUpdateWorkflowDefStatement() {
         return QueryBuilder.update(keyspace, TABLE_WORKFLOW_DEFS)
                 .with(set(WORKFLOW_DEFINITION_KEY, bindMarker()))
-                .where(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
                 .and(eq(WORKFLOW_VERSION_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -265,7 +289,8 @@ public class Statements {
     public String getDeleteWorkflowDefStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_WORKFLOW_DEFS)
-                .where(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_NAME_KEY, bindMarker()))
                 .and(eq(WORKFLOW_VERSION_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -277,7 +302,8 @@ public class Statements {
     public String getDeleteWorkflowDefIndexStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_WORKFLOW_DEFS_INDEX)
-                .where(eq(WORKFLOW_DEF_INDEX_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_DEF_INDEX_KEY, WORKFLOW_DEF_INDEX_KEY))
                 .and(eq(WORKFLOW_DEF_NAME_VERSION_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -289,7 +315,8 @@ public class Statements {
     public String getDeleteTaskDefStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_TASK_DEFS)
-                .where(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
                 .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -302,6 +329,7 @@ public class Statements {
      */
     public String getInsertWorkflowStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_WORKFLOWS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(WORKFLOW_ID_KEY, bindMarker())
                 .value(SHARD_ID_KEY, bindMarker())
                 .value(TASK_ID_KEY, bindMarker())
@@ -317,6 +345,7 @@ public class Statements {
      */
     public String getInsertTaskStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_WORKFLOWS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(WORKFLOW_ID_KEY, bindMarker())
                 .value(SHARD_ID_KEY, bindMarker())
                 .value(TASK_ID_KEY, bindMarker())
@@ -330,6 +359,7 @@ public class Statements {
      */
     public String getInsertEventExecutionStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_EVENT_EXECUTIONS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(MESSAGE_ID_KEY, bindMarker())
                 .value(EVENT_HANDLER_NAME_KEY, bindMarker())
                 .value(EVENT_EXECUTION_ID_KEY, bindMarker())
@@ -347,7 +377,8 @@ public class Statements {
     public String getSelectTotalStatement() {
         return QueryBuilder.select(TOTAL_TASKS_KEY, TOTAL_PARTITIONS_KEY)
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, 1))
                 .getQueryString();
     }
@@ -358,7 +389,8 @@ public class Statements {
     public String getSelectTaskStatement() {
         return QueryBuilder.select(PAYLOAD_KEY)
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, bindMarker()))
                 .and(eq(ENTITY_KEY, ENTITY_TYPE_TASK))
                 .and(eq(TASK_ID_KEY, bindMarker()))
@@ -372,7 +404,8 @@ public class Statements {
     public String getSelectWorkflowStatement() {
         return QueryBuilder.select(PAYLOAD_KEY)
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, 1))
                 .and(eq(ENTITY_KEY, ENTITY_TYPE_WORKFLOW))
                 .getQueryString();
@@ -385,7 +418,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -397,7 +431,8 @@ public class Statements {
     public String getSelectTaskFromLookupTableStatement() {
         return QueryBuilder.select(WORKFLOW_ID_KEY)
                 .from(keyspace, TABLE_TASK_LOOKUP)
-                .where(eq(TASK_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_ID_KEY, bindMarker()))
                 .getQueryString();
     }
 
@@ -409,7 +444,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_TASK_DEF_LIMIT)
-                .where(eq(TASK_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
                 .getQueryString();
     }
 
@@ -421,7 +457,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_EVENT_EXECUTIONS)
-                .where(eq(MESSAGE_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(MESSAGE_ID_KEY, bindMarker()))
                 .and(eq(EVENT_HANDLER_NAME_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -434,7 +471,8 @@ public class Statements {
     public String getUpdateWorkflowStatement() {
         return QueryBuilder.update(keyspace, TABLE_WORKFLOWS)
                 .with(set(PAYLOAD_KEY, bindMarker()))
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, 1))
                 .and(eq(ENTITY_KEY, ENTITY_TYPE_WORKFLOW))
                 .and(eq(TASK_ID_KEY, ""))
@@ -448,7 +486,8 @@ public class Statements {
     public String getUpdateTotalTasksStatement() {
         return QueryBuilder.update(keyspace, TABLE_WORKFLOWS)
                 .with(set(TOTAL_TASKS_KEY, bindMarker()))
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -461,7 +500,8 @@ public class Statements {
         return QueryBuilder.update(keyspace, TABLE_WORKFLOWS)
                 .with(set(TOTAL_PARTITIONS_KEY, bindMarker()))
                 .and(set(TOTAL_TASKS_KEY, bindMarker()))
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, 1))
                 .getQueryString();
     }
@@ -473,7 +513,8 @@ public class Statements {
     public String getUpdateTaskLookupStatement() {
         return QueryBuilder.update(keyspace, TABLE_TASK_LOOKUP)
                 .with(set(WORKFLOW_ID_KEY, bindMarker()))
-                .where(eq(TASK_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_ID_KEY, bindMarker()))
                 .getQueryString();
     }
 
@@ -483,7 +524,8 @@ public class Statements {
     public String getUpdateTaskDefLimitStatement() {
         return QueryBuilder.update(keyspace, TABLE_TASK_DEF_LIMIT)
                 .with(set(WORKFLOW_ID_KEY, bindMarker()))
-                .where(eq(TASK_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
                 .and(eq(TASK_ID_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -495,7 +537,8 @@ public class Statements {
         return QueryBuilder.update(keyspace, TABLE_EVENT_EXECUTIONS)
                 .using(QueryBuilder.ttl(bindMarker()))
                 .with(set(PAYLOAD_KEY, bindMarker()))
-                .where(eq(MESSAGE_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(MESSAGE_ID_KEY, bindMarker()))
                 .and(eq(EVENT_HANDLER_NAME_KEY, bindMarker()))
                 .and(eq(EVENT_EXECUTION_ID_KEY, bindMarker()))
                 .getQueryString();
@@ -509,7 +552,8 @@ public class Statements {
     public String getDeleteWorkflowStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -521,7 +565,8 @@ public class Statements {
     public String getDeleteTaskLookupStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_TASK_LOOKUP)
-                .where(eq(TASK_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_ID_KEY, bindMarker()))
                 .getQueryString();
     }
 
@@ -531,7 +576,8 @@ public class Statements {
     public String getDeleteTaskStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_WORKFLOWS)
-                .where(eq(WORKFLOW_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(WORKFLOW_ID_KEY, bindMarker()))
                 .and(eq(SHARD_ID_KEY, bindMarker()))
                 .and(eq(ENTITY_KEY, ENTITY_TYPE_TASK))
                 .and(eq(TASK_ID_KEY, bindMarker()))
@@ -544,7 +590,8 @@ public class Statements {
     public String getDeleteTaskDefLimitStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_TASK_DEF_LIMIT)
-                .where(eq(TASK_DEF_NAME_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
                 .and(eq(TASK_ID_KEY, bindMarker()))
                 .getQueryString();
     }
@@ -555,7 +602,8 @@ public class Statements {
     public String getDeleteEventExecutionsStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_EVENT_EXECUTIONS)
-                .where(eq(MESSAGE_ID_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(MESSAGE_ID_KEY, bindMarker()))
                 .and(eq(EVENT_HANDLER_NAME_KEY, bindMarker()))
                 .and(eq(EVENT_EXECUTION_ID_KEY, bindMarker()))
                 .getQueryString();
@@ -569,6 +617,7 @@ public class Statements {
      */
     public String getInsertEventHandlerStatement() {
         return QueryBuilder.insertInto(keyspace, TABLE_EVENT_HANDLERS)
+                .value(TENANT_ID_KEY, bindMarker())
                 .value(HANDLERS_KEY, HANDLERS_KEY)
                 .value(EVENT_HANDLER_NAME_KEY, bindMarker())
                 .value(EVENT_HANDLER_KEY, bindMarker())
@@ -584,7 +633,8 @@ public class Statements {
         return QueryBuilder.select()
                 .all()
                 .from(keyspace, TABLE_EVENT_HANDLERS)
-                .where(eq(HANDLERS_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(HANDLERS_KEY, HANDLERS_KEY))
                 .getQueryString();
     }
 
@@ -597,7 +647,8 @@ public class Statements {
     public String getDeleteEventHandlerStatement() {
         return QueryBuilder.delete()
                 .from(keyspace, TABLE_EVENT_HANDLERS)
-                .where(eq(HANDLERS_KEY, HANDLERS_KEY))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(HANDLERS_KEY, HANDLERS_KEY))
                 .and(eq(EVENT_HANDLER_NAME_KEY, bindMarker()))
                 .getQueryString();
     }

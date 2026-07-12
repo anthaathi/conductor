@@ -151,7 +151,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
             String taskKey = task.getReferenceTaskName() + "" + task.getRetryCount();
             Long added =
                     jedisProxy.hset(
-                            nsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()),
+                            tenantScopedNsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()),
                             taskKey,
                             task.getTaskId());
             if (added < 1) {
@@ -178,7 +178,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
                     task.getTaskId(),
                     task.getTaskType());
 
-            String inProgressTaskKey = nsKey(IN_PROGRESS_TASKS, task.getTaskDefName());
+            String inProgressTaskKey = tenantScopedNsKey(IN_PROGRESS_TASKS, task.getTaskDefName());
             jedisProxy.sadd(inProgressTaskKey, task.getTaskId());
             LOGGER.debug(
                     "Scheduled task added to IN_PROGRESS_TASKS with inProgressTaskKey: {}, workflowId: {}, taskId: {}, taskType: {} during createTasks",
@@ -202,25 +202,29 @@ public class RedisExecutionDAO extends BaseDynoDAO
 
             if (task.getStatus() != null && task.getStatus().equals(TaskModel.Status.IN_PROGRESS)) {
                 jedisProxy.sadd(
-                        nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()), task.getTaskId());
+                        tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()),
+                        task.getTaskId());
                 LOGGER.debug(
                         "Workflow Task added to TASKS_IN_PROGRESS_STATUS with tasksInProgressKey: {}, workflowId: {}, taskId: {}, taskType: {}, taskStatus: {} during updateTask",
-                        nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName(), task.getTaskId()),
+                        tenantScopedNsKey(
+                                TASKS_IN_PROGRESS_STATUS, task.getTaskDefName(), task.getTaskId()),
                         task.getWorkflowInstanceId(),
                         task.getTaskId(),
                         task.getTaskType(),
                         task.getStatus().name());
             } else {
                 jedisProxy.srem(
-                        nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()), task.getTaskId());
+                        tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()),
+                        task.getTaskId());
                 LOGGER.debug(
                         "Workflow Task removed from TASKS_IN_PROGRESS_STATUS with tasksInProgressKey: {}, workflowId: {}, taskId: {}, taskType: {}, taskStatus: {} during updateTask",
-                        nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName(), task.getTaskId()),
+                        tenantScopedNsKey(
+                                TASKS_IN_PROGRESS_STATUS, task.getTaskDefName(), task.getTaskId()),
                         task.getWorkflowInstanceId(),
                         task.getTaskId(),
                         task.getTaskType(),
                         task.getStatus().name());
-                String key = nsKey(TASK_LIMIT_BUCKET, task.getTaskDefName());
+                String key = tenantScopedNsKey(TASK_LIMIT_BUCKET, task.getTaskDefName());
                 jedisProxy.zrem(key, task.getTaskId());
                 LOGGER.debug(
                         "Workflow Task removed from TASK_LIMIT_BUCKET with taskLimitBucketKey: {}, workflowId: {}, taskId: {}, taskType: {}, taskStatus: {} during updateTask",
@@ -251,18 +255,19 @@ public class RedisExecutionDAO extends BaseDynoDAO
                 task.getWorkflowType());
 
         recordRedisDaoRequests("updateTask", task.getTaskType(), task.getWorkflowType());
-        jedisProxy.set(nsKey(TASK, task.getTaskId()), payload);
+        jedisProxy.set(tenantScopedNsKey(TASK, task.getTaskId()), payload);
         LOGGER.debug(
                 "Workflow task payload saved to TASK with taskKey: {}, workflowId: {}, taskId: {}, taskType: {} during updateTask",
-                nsKey(TASK, task.getTaskId()),
+                tenantScopedNsKey(TASK, task.getTaskId()),
                 task.getWorkflowInstanceId(),
                 task.getTaskId(),
                 task.getTaskType());
         if (task.getStatus() != null && task.getStatus().isTerminal()) {
-            jedisProxy.srem(nsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
+            jedisProxy.srem(
+                    tenantScopedNsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
             LOGGER.debug(
                     "Workflow Task removed from TASKS_IN_PROGRESS_STATUS with tasksInProgressKey: {}, workflowId: {}, taskId: {}, taskType: {}, taskStatus: {} during updateTask",
-                    nsKey(IN_PROGRESS_TASKS, task.getTaskDefName()),
+                    tenantScopedNsKey(IN_PROGRESS_TASKS, task.getTaskDefName()),
                     task.getWorkflowInstanceId(),
                     task.getTaskId(),
                     task.getTaskType(),
@@ -270,7 +275,8 @@ public class RedisExecutionDAO extends BaseDynoDAO
         }
 
         Set<String> taskIds =
-                jedisProxy.smembers(nsKey(WORKFLOW_TO_TASKS, task.getWorkflowInstanceId()));
+                jedisProxy.smembers(
+                        tenantScopedNsKey(WORKFLOW_TO_TASKS, task.getWorkflowInstanceId()));
         if (!taskIds.contains(task.getTaskId())) {
             correlateTaskToWorkflowInDS(task.getTaskId(), task.getWorkflowInstanceId());
         }
@@ -299,7 +305,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
             return true;
         }
 
-        String rateLimitKey = nsKey(TASK_LIMIT_BUCKET, task.getTaskDefName());
+        String rateLimitKey = tenantScopedNsKey(TASK_LIMIT_BUCKET, task.getTaskDefName());
         double score = System.currentTimeMillis();
         String taskId = task.getTaskId();
         jedisProxy.zaddnx(rateLimitKey, score, taskId);
@@ -314,7 +320,8 @@ public class RedisExecutionDAO extends BaseDynoDAO
                     task.getTaskDefName(),
                     limit,
                     current);
-            String inProgressKey = nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName());
+            String inProgressKey =
+                    tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName());
             // Cleanup any items that are still present in the rate limit bucket but not in progress
             // anymore!
             ids.stream()
@@ -328,20 +335,30 @@ public class RedisExecutionDAO extends BaseDynoDAO
     private void removeTaskMappings(TaskModel task) {
         String taskKey = task.getReferenceTaskName() + "" + task.getRetryCount();
 
-        jedisProxy.hdel(nsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()), taskKey);
-        jedisProxy.srem(nsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
-        jedisProxy.srem(nsKey(WORKFLOW_TO_TASKS, task.getWorkflowInstanceId()), task.getTaskId());
-        jedisProxy.srem(nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()), task.getTaskId());
-        jedisProxy.zrem(nsKey(TASK_LIMIT_BUCKET, task.getTaskDefName()), task.getTaskId());
+        jedisProxy.hdel(tenantScopedNsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()), taskKey);
+        jedisProxy.srem(
+                tenantScopedNsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
+        jedisProxy.srem(
+                tenantScopedNsKey(WORKFLOW_TO_TASKS, task.getWorkflowInstanceId()),
+                task.getTaskId());
+        jedisProxy.srem(
+                tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()),
+                task.getTaskId());
+        jedisProxy.zrem(
+                tenantScopedNsKey(TASK_LIMIT_BUCKET, task.getTaskDefName()), task.getTaskId());
     }
 
     private void removeTaskMappingsWithExpiry(TaskModel task) {
         String taskKey = task.getReferenceTaskName() + "" + task.getRetryCount();
 
-        jedisProxy.hdel(nsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()), taskKey);
-        jedisProxy.srem(nsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
-        jedisProxy.srem(nsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()), task.getTaskId());
-        jedisProxy.zrem(nsKey(TASK_LIMIT_BUCKET, task.getTaskDefName()), task.getTaskId());
+        jedisProxy.hdel(tenantScopedNsKey(SCHEDULED_TASKS, task.getWorkflowInstanceId()), taskKey);
+        jedisProxy.srem(
+                tenantScopedNsKey(IN_PROGRESS_TASKS, task.getTaskDefName()), task.getTaskId());
+        jedisProxy.srem(
+                tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, task.getTaskDefName()),
+                task.getTaskId());
+        jedisProxy.zrem(
+                tenantScopedNsKey(TASK_LIMIT_BUCKET, task.getTaskDefName()), task.getTaskId());
     }
 
     @Override
@@ -353,7 +370,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
         }
         removeTaskMappings(task);
 
-        jedisProxy.del(nsKey(TASK, task.getTaskId()));
+        jedisProxy.del(tenantScopedNsKey(TASK, task.getTaskId()));
         recordRedisDaoRequests("removeTask", task.getTaskType(), task.getWorkflowType());
         return true;
     }
@@ -366,7 +383,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
         }
         removeTaskMappingsWithExpiry(task);
 
-        jedisProxy.expire(nsKey(TASK, task.getTaskId()), ttlSeconds);
+        jedisProxy.expire(tenantScopedNsKey(TASK, task.getTaskId()), ttlSeconds);
         recordRedisDaoRequests("removeTask", task.getTaskType(), task.getWorkflowType());
         return true;
     }
@@ -374,7 +391,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     @Override
     public TaskModel getTask(String taskId) {
         Preconditions.checkNotNull(taskId, "taskId cannot be null");
-        return Optional.ofNullable(jedisProxy.get(nsKey(TASK, taskId)))
+        return Optional.ofNullable(jedisProxy.get(tenantScopedNsKey(TASK, taskId)))
                 .map(
                         json -> {
                             TaskModel task = readValue(json, TaskModel.class);
@@ -393,7 +410,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     @Override
     public List<TaskModel> getTasks(List<String> taskIds) {
         return taskIds.stream()
-                .map(taskId -> nsKey(TASK, taskId))
+                .map(taskId -> tenantScopedNsKey(TASK, taskId))
                 .map(jedisProxy::get)
                 .filter(Objects::nonNull)
                 .map(
@@ -414,7 +431,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     @Override
     public List<TaskModel> getTasksForWorkflow(String workflowId) {
         Preconditions.checkNotNull(workflowId, "workflowId cannot be null");
-        Set<String> taskIds = jedisProxy.smembers(nsKey(WORKFLOW_TO_TASKS, workflowId));
+        Set<String> taskIds = jedisProxy.smembers(tenantScopedNsKey(WORKFLOW_TO_TASKS, workflowId));
         recordRedisDaoRequests("getTasksForWorkflow");
         return getTasks(new ArrayList<>(taskIds));
     }
@@ -422,7 +439,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     @Override
     public List<TaskModel> getPendingTasksForTaskType(String taskName) {
         Preconditions.checkNotNull(taskName, "task name cannot be null");
-        Set<String> taskIds = jedisProxy.smembers(nsKey(IN_PROGRESS_TASKS, taskName));
+        Set<String> taskIds = jedisProxy.smembers(tenantScopedNsKey(IN_PROGRESS_TASKS, taskName));
         recordRedisDaoRequests("getPendingTasksForTaskType");
         return getTasks(new ArrayList<>(taskIds));
     }
@@ -445,16 +462,19 @@ public class RedisExecutionDAO extends BaseDynoDAO
 
             // Remove from lists
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             WORKFLOW_DEF_TO_WORKFLOWS,
                             workflow.getWorkflowName(),
                             dateStr(workflow.getCreateTime()));
             jedisProxy.srem(key, workflowId);
-            jedisProxy.srem(nsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()), workflowId);
-            jedisProxy.srem(nsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflowId);
+            jedisProxy.srem(
+                    tenantScopedNsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()),
+                    workflowId);
+            jedisProxy.srem(
+                    tenantScopedNsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflowId);
 
             // Remove the object
-            jedisProxy.del(nsKey(WORKFLOW, workflowId));
+            jedisProxy.del(tenantScopedNsKey(WORKFLOW, workflowId));
             for (TaskModel task : workflow.getTasks()) {
                 removeTask(task.getTaskId());
             }
@@ -470,20 +490,23 @@ public class RedisExecutionDAO extends BaseDynoDAO
 
             // Remove from lists
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             WORKFLOW_DEF_TO_WORKFLOWS,
                             workflow.getWorkflowName(),
                             dateStr(workflow.getCreateTime()));
             jedisProxy.srem(key, workflowId);
-            jedisProxy.srem(nsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()), workflowId);
-            jedisProxy.srem(nsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflowId);
+            jedisProxy.srem(
+                    tenantScopedNsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()),
+                    workflowId);
+            jedisProxy.srem(
+                    tenantScopedNsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflowId);
 
             // Remove the object
-            jedisProxy.expire(nsKey(WORKFLOW, workflowId), ttlSeconds);
+            jedisProxy.expire(tenantScopedNsKey(WORKFLOW, workflowId), ttlSeconds);
             for (TaskModel task : workflow.getTasks()) {
                 removeTaskWithExpiry(task.getTaskId(), ttlSeconds);
             }
-            jedisProxy.expire(nsKey(WORKFLOW_TO_TASKS, workflowId), ttlSeconds);
+            jedisProxy.expire(tenantScopedNsKey(WORKFLOW_TO_TASKS, workflowId), ttlSeconds);
 
             return true;
         }
@@ -493,8 +516,8 @@ public class RedisExecutionDAO extends BaseDynoDAO
     @Override
     public void removeFromPendingWorkflow(String workflowType, String workflowId) {
         recordRedisDaoRequests("removePendingWorkflow");
-        jedisProxy.del(nsKey(SCHEDULED_TASKS, workflowId));
-        jedisProxy.srem(nsKey(PENDING_WORKFLOWS, workflowType), workflowId);
+        jedisProxy.del(tenantScopedNsKey(SCHEDULED_TASKS, workflowId));
+        jedisProxy.srem(tenantScopedNsKey(PENDING_WORKFLOWS, workflowType), workflowId);
     }
 
     @Override
@@ -504,7 +527,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
 
     @Override
     public WorkflowModel getWorkflow(String workflowId, boolean includeTasks) {
-        String json = jedisProxy.get(nsKey(WORKFLOW, workflowId));
+        String json = jedisProxy.get(tenantScopedNsKey(WORKFLOW, workflowId));
         WorkflowModel workflow = null;
 
         if (json != null) {
@@ -532,7 +555,8 @@ public class RedisExecutionDAO extends BaseDynoDAO
         Preconditions.checkNotNull(workflowName, "workflowName cannot be null");
         List<String> workflowIds;
         recordRedisDaoRequests("getRunningWorkflowsByName");
-        Set<String> pendingWorkflows = jedisProxy.smembers(nsKey(PENDING_WORKFLOWS, workflowName));
+        Set<String> pendingWorkflows =
+                jedisProxy.smembers(tenantScopedNsKey(PENDING_WORKFLOWS, workflowName));
         workflowIds = new LinkedList<>(pendingWorkflows);
         return workflowIds;
     }
@@ -565,7 +589,8 @@ public class RedisExecutionDAO extends BaseDynoDAO
         List<String> dateStrs = dateStrBetweenDates(startTime, endTime);
         dateStrs.forEach(
                 dateStr -> {
-                    String key = nsKey(WORKFLOW_DEF_TO_WORKFLOWS, workflowName, dateStr);
+                    String key =
+                            tenantScopedNsKey(WORKFLOW_DEF_TO_WORKFLOWS, workflowName, dateStr);
                     jedisProxy
                             .smembers(key)
                             .forEach(
@@ -614,14 +639,14 @@ public class RedisExecutionDAO extends BaseDynoDAO
 
         String payload = toJson(workflow);
         // Store the workflow object
-        jedisProxy.set(nsKey(WORKFLOW, workflow.getWorkflowId()), payload);
+        jedisProxy.set(tenantScopedNsKey(WORKFLOW, workflow.getWorkflowId()), payload);
         recordRedisDaoRequests("storeWorkflow", "n/a", workflow.getWorkflowName());
         recordRedisDaoPayloadSize(
                 "storeWorkflow", payload.length(), "n/a", workflow.getWorkflowName());
         if (!update) {
             // Add to list of workflows for a workflowdef
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             WORKFLOW_DEF_TO_WORKFLOWS,
                             workflow.getWorkflowName(),
                             dateStr(workflow.getCreateTime()));
@@ -629,17 +654,19 @@ public class RedisExecutionDAO extends BaseDynoDAO
             if (workflow.getCorrelationId() != null) {
                 // Add to list of workflows for a correlationId
                 jedisProxy.sadd(
-                        nsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()),
+                        tenantScopedNsKey(CORR_ID_TO_WORKFLOWS, workflow.getCorrelationId()),
                         workflow.getWorkflowId());
             }
         }
         // Add or remove from the pending workflows
         if (workflow.getStatus().isTerminal()) {
             jedisProxy.srem(
-                    nsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflow.getWorkflowId());
+                    tenantScopedNsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()),
+                    workflow.getWorkflowId());
         } else {
             jedisProxy.sadd(
-                    nsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()), workflow.getWorkflowId());
+                    tenantScopedNsKey(PENDING_WORKFLOWS, workflow.getWorkflowName()),
+                    workflow.getWorkflowId());
         }
 
         workflow.setTasks(tasks);
@@ -654,7 +681,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
      */
     @VisibleForTesting
     void correlateTaskToWorkflowInDS(String taskId, String workflowInstanceId) {
-        String workflowToTaskKey = nsKey(WORKFLOW_TO_TASKS, workflowInstanceId);
+        String workflowToTaskKey = tenantScopedNsKey(WORKFLOW_TO_TASKS, workflowInstanceId);
         jedisProxy.sadd(workflowToTaskKey, taskId);
         LOGGER.debug(
                 "Task mapped in WORKFLOW_TO_TASKS with workflowToTaskKey: {}, workflowId: {}, taskId: {}",
@@ -664,14 +691,14 @@ public class RedisExecutionDAO extends BaseDynoDAO
     }
 
     public long getPendingWorkflowCount(String workflowName) {
-        String key = nsKey(PENDING_WORKFLOWS, workflowName);
+        String key = tenantScopedNsKey(PENDING_WORKFLOWS, workflowName);
         recordRedisDaoRequests("getPendingWorkflowCount");
         return jedisProxy.scard(key);
     }
 
     @Override
     public long getInProgressTaskCount(String taskDefName) {
-        String inProgressKey = nsKey(TASKS_IN_PROGRESS_STATUS, taskDefName);
+        String inProgressKey = tenantScopedNsKey(TASKS_IN_PROGRESS_STATUS, taskDefName);
         recordRedisDaoRequests("getInProgressTaskCount");
         return jedisProxy.scard(inProgressKey);
     }
@@ -680,7 +707,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     public boolean addEventExecution(EventExecution eventExecution) {
         try {
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             EVENT_EXECUTION,
                             eventExecution.getName(),
                             eventExecution.getEvent(),
@@ -707,7 +734,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
         try {
 
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             EVENT_EXECUTION,
                             eventExecution.getName(),
                             eventExecution.getEvent(),
@@ -728,7 +755,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     public void removeEventExecution(EventExecution eventExecution) {
         try {
             String key =
-                    nsKey(
+                    tenantScopedNsKey(
                             EVENT_EXECUTION,
                             eventExecution.getName(),
                             eventExecution.getEvent(),
@@ -745,7 +772,7 @@ public class RedisExecutionDAO extends BaseDynoDAO
     public List<EventExecution> getEventExecutions(
             String eventHandlerName, String eventName, String messageId, int max) {
         try {
-            String key = nsKey(EVENT_EXECUTION, eventHandlerName, eventName, messageId);
+            String key = tenantScopedNsKey(EVENT_EXECUTION, eventHandlerName, eventName, messageId);
             LOGGER.info("getting event execution {}", key);
             List<EventExecution> executions = new LinkedList<>();
             for (int i = 0; i < max; i++) {

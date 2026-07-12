@@ -15,6 +15,7 @@ package com.netflix.conductor.core.reconciliation;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Component;
 
 import com.netflix.conductor.core.LifecycleAwareComponent;
 import com.netflix.conductor.core.config.ConductorProperties;
+import com.netflix.conductor.core.events.queue.Message;
 import com.netflix.conductor.dao.QueueDAO;
 import com.netflix.conductor.metrics.Monitors;
 
@@ -69,18 +71,31 @@ public class WorkflowReconciler extends LifecycleAwareComponent {
             if (!isRunning()) {
                 LOGGER.debug("Component stopped, skip workflow sweep");
             } else {
-                List<String> workflowIds =
-                        queueDAO.pop(DECIDER_QUEUE, sweeperThreadCount, sweeperWorkflowPollTimeout);
-                if (workflowIds != null) {
-                    // wait for all workflow ids to be "swept"
+                List<Message> messages =
+                        queueDAO.pollMessagesAcrossTenants(
+                                DECIDER_QUEUE, sweeperThreadCount, sweeperWorkflowPollTimeout);
+                if (messages != null) {
+                    // wait for all workflow ids to be swept under the tenant carried by the message
                     CompletableFuture.allOf(
-                                    workflowIds.stream()
-                                            .map(workflowSweeper::sweepAsync)
+                                    messages.stream()
+                                            .map(
+                                                    message ->
+                                                            CompletableFuture.runAsync(
+                                                                    () ->
+                                                                            TenantContext
+                                                                                    .runWithTenant(
+                                                                                            message
+                                                                                                    .getTenantId(),
+                                                                                            () ->
+                                                                                                    workflowSweeper
+                                                                                                            .sweep(
+                                                                                                                    message
+                                                                                                                            .getId()))))
                                             .toArray(CompletableFuture[]::new))
                             .get();
                     LOGGER.debug(
-                            "Sweeper processed {} from the decider queue",
-                            String.join(",", workflowIds));
+                            "Sweeper processed {} messages from the decider queue",
+                            messages.size());
                 }
                 // NOTE: Disabling the sweeper implicitly disables this metric.
                 recordQueueDepth();

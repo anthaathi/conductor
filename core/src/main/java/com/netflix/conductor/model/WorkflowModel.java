@@ -59,6 +59,8 @@ public class WorkflowModel {
 
     private String workflowId;
 
+    private String tenantId;
+
     private String parentWorkflowId;
 
     private String parentWorkflowTaskId;
@@ -150,6 +152,14 @@ public class WorkflowModel {
 
     public void setWorkflowId(String workflowId) {
         this.workflowId = workflowId;
+    }
+
+    public String getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(String tenantId) {
+        this.tenantId = tenantId;
     }
 
     public String getParentWorkflowId() {

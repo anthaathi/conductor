@@ -17,6 +17,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.function.Supplier;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.os3.utils.TestUtils;
 import org.joda.time.DateTime;
 import org.junit.Test;
@@ -33,6 +34,7 @@ import com.google.common.collect.ImmutableMap;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class TestOpenSearchRestDAO extends OpenSearchRestDaoBaseTest {
@@ -139,6 +141,70 @@ public class TestOpenSearchRestDAO extends OpenSearchRestDaoBaseTest {
         workflows = tryFindResults(() -> searchWorkflows(workflowSummary.getWorkflowId()), 0);
 
         assertTrue("Workflow was not removed.", workflows.isEmpty());
+    }
+
+    @Test
+    public void shouldIsolateDuplicateWorkflowAndTaskIdsAcrossTenants() {
+        WorkflowSummary acmeWorkflow =
+                TestUtils.loadWorkflowSnapshot(objectMapper, "workflow_summary");
+        WorkflowSummary betaWorkflow =
+                TestUtils.loadWorkflowSnapshot(objectMapper, "workflow_summary");
+        acmeWorkflow.setCorrelationId("acme-correlation");
+        betaWorkflow.setCorrelationId("beta-correlation");
+        TaskSummary acmeTask = TestUtils.loadTaskSnapshot(objectMapper, "task_summary");
+        TaskSummary betaTask = TestUtils.loadTaskSnapshot(objectMapper, "task_summary");
+
+        TenantContext.runWithTenant(
+                "acme",
+                () -> {
+                    indexDAO.indexWorkflow(acmeWorkflow);
+                    indexDAO.indexTask(acmeTask);
+                });
+        TenantContext.runWithTenant(
+                "beta",
+                () -> {
+                    indexDAO.indexWorkflow(betaWorkflow);
+                    indexDAO.indexTask(betaTask);
+                });
+
+        assertEquals(
+                "acme-correlation",
+                TenantContext.callWithTenant(
+                        "acme", () -> indexDAO.get(acmeWorkflow.getWorkflowId(), "correlationId")));
+        assertEquals(
+                "beta-correlation",
+                TenantContext.callWithTenant(
+                        "beta", () -> indexDAO.get(betaWorkflow.getWorkflowId(), "correlationId")));
+        assertEquals(
+                1,
+                TenantContext.callWithTenant(
+                                "acme", () -> tryFindResults(() -> searchTasks(acmeTask), 1))
+                        .size());
+        assertEquals(
+                1,
+                TenantContext.callWithTenant(
+                                "beta", () -> tryFindResults(() -> searchTasks(betaTask), 1))
+                        .size());
+
+        TenantContext.runWithTenant(
+                "acme",
+                () -> {
+                    indexDAO.removeTask(acmeTask.getWorkflowId(), acmeTask.getTaskId());
+                    indexDAO.removeWorkflow(acmeWorkflow.getWorkflowId());
+                });
+
+        assertNull(
+                TenantContext.callWithTenant(
+                        "acme", () -> indexDAO.get(acmeWorkflow.getWorkflowId(), "correlationId")));
+        assertEquals(
+                "beta-correlation",
+                TenantContext.callWithTenant(
+                        "beta", () -> indexDAO.get(betaWorkflow.getWorkflowId(), "correlationId")));
+        assertEquals(
+                1,
+                TenantContext.callWithTenant(
+                                "beta", () -> tryFindResults(() -> searchTasks(betaTask), 1))
+                        .size());
     }
 
     @Test

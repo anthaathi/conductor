@@ -110,6 +110,8 @@ public class TaskModel {
 
     private String workflowInstanceId;
 
+    private String tenantId;
+
     private String workflowType;
 
     private String taskId;
@@ -395,6 +397,14 @@ public class TaskModel {
 
     public void setWorkflowInstanceId(String workflowInstanceId) {
         this.workflowInstanceId = workflowInstanceId;
+    }
+
+    public String getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(String tenantId) {
+        this.tenantId = tenantId;
     }
 
     public String getWorkflowType() {

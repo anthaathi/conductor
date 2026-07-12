@@ -18,6 +18,7 @@ import java.util.*;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.workflow.StartWorkflowRequest;
@@ -58,11 +59,11 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
         String sql =
                 """
                 INSERT INTO workflow_scheduled_executions
-                    (execution_id, schedule_name, workflow_name, workflow_id,
+                    (tenant_id, execution_id, schedule_name, workflow_name, workflow_id,
                      reason, stack_trace, state, scheduled_time, execution_time,
                      start_workflow_request)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (execution_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (tenant_id, execution_id)
                 DO UPDATE SET schedule_name          = EXCLUDED.schedule_name,
                               workflow_name          = EXCLUDED.workflow_name,
                               workflow_id            = EXCLUDED.workflow_id,
@@ -76,7 +77,8 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
         executeWithTransaction(
                 sql,
                 q ->
-                        q.addParameter(model.getExecutionId())
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(model.getExecutionId())
                                 .addParameter(model.getScheduleName())
                                 .addParameter(model.getWorkflowName())
                                 .addParameter(model.getWorkflowId())
@@ -103,8 +105,9 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
     public SearchResult<String> searchScheduledExecutions(
             String query, String freeText, int start, int count, List<String> sort) {
         Monitors.recordDaoRequests(DAO_NAME, "searchScheduledExecutions", "n/a", "n/a");
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
 
         SchedulerSearchQuery parsed = SchedulerSearchQuery.parse(query);
         if (parsed.hasScheduleNames()) {
@@ -185,12 +188,13 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
         String sql =
                 "SELECT "
                         + SELECT_COLUMNS
-                        + " FROM workflow_scheduled_executions WHERE execution_id = ANY(?)";
+                        + " FROM workflow_scheduled_executions WHERE tenant_id = ? AND execution_id = ANY(?)";
         List<WorkflowScheduleExecutionModel> list =
                 queryWithTransaction(
                         sql,
                         q -> {
-                            q.addParameter(new ArrayList<>(executionIds));
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(new ArrayList<>(executionIds));
                             return q.executeAndFetch(this::mapRows);
                         });
         Map<String, WorkflowScheduleExecutionModel> result = new HashMap<>();
@@ -206,11 +210,11 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
         String sql =
                 "SELECT "
                         + SELECT_COLUMNS
-                        + " FROM workflow_scheduled_executions WHERE execution_id = ?";
+                        + " FROM workflow_scheduled_executions WHERE tenant_id = ? AND execution_id = ?";
         return queryWithTransaction(
                 sql,
                 q -> {
-                    q.addParameter(executionId);
+                    q.addParameter(TenantContext.getTenantId()).addParameter(executionId);
                     List<WorkflowScheduleExecutionModel> list = q.executeAndFetch(this::mapRows);
                     return list.isEmpty() ? null : list.get(0);
                 });
@@ -219,23 +223,25 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
     @Override
     public void cleanupOldRecords(int archivalMaxRecords, int archivalMaxRecordThreshold) {
         Monitors.recordDaoRequests(DAO_NAME, "cleanupOldRecords", "n/a", "n/a");
+        String tenantId = TenantContext.getTenantId();
         String schedSql =
                 "SELECT schedule_name FROM workflow_scheduled_executions"
-                        + " GROUP BY schedule_name HAVING COUNT(*) > ?";
+                        + " WHERE tenant_id = ? GROUP BY schedule_name HAVING COUNT(*) > ?";
         List<String> scheduleNames =
                 queryWithTransaction(
                         schedSql,
                         q ->
-                                q.addParameter(archivalMaxRecordThreshold)
+                                q.addParameter(tenantId)
+                                        .addParameter(archivalMaxRecordThreshold)
                                         .executeScalarList(String.class));
 
         for (String scheduleName : scheduleNames) {
             String deleteSql =
                     """
                     DELETE FROM workflow_scheduled_executions
-                    WHERE execution_id IN (
+                    WHERE tenant_id = ? AND execution_id IN (
                         SELECT execution_id FROM workflow_scheduled_executions
-                        WHERE schedule_name = ?
+                        WHERE tenant_id = ? AND schedule_name = ?
                         ORDER BY scheduled_time DESC
                         OFFSET ?
                     )
@@ -243,7 +249,9 @@ public class PostgresSchedulerArchivalDAO extends PostgresBaseDAO implements Sch
             executeWithTransaction(
                     deleteSql,
                     q ->
-                            q.addParameter(scheduleName)
+                            q.addParameter(tenantId)
+                                    .addParameter(tenantId)
+                                    .addParameter(scheduleName)
                                     .addParameter(archivalMaxRecords)
                                     .executeDelete());
         }

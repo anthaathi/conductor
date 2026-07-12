@@ -17,6 +17,7 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
@@ -55,12 +56,15 @@ public class SqliteTaskMetadataDAO extends SqliteBaseDAO {
     }
 
     public void removeTaskDef(String name) {
-        final String DELETE_TASKDEF_QUERY = "DELETE FROM meta_task_def WHERE name = ?";
+        final String DELETE_TASKDEF_QUERY =
+                "DELETE FROM meta_task_def WHERE tenant_id = ? AND name = ?";
 
         executeWithTransaction(
                 DELETE_TASKDEF_QUERY,
                 q -> {
-                    if (!q.addParameter(name).executeDelete()) {
+                    if (!q.addParameter(TenantContext.getTenantId())
+                            .addParameter(name)
+                            .executeDelete()) {
                         throw new NotFoundException("No such task definition");
                     }
                 });
@@ -72,19 +76,24 @@ public class SqliteTaskMetadataDAO extends SqliteBaseDAO {
     }
 
     private TaskDef getTaskDefFromDB(String name) {
-        final String READ_ONE_TASKDEF_QUERY = "SELECT json_data FROM meta_task_def WHERE name = ?";
+        final String READ_ONE_TASKDEF_QUERY =
+                "SELECT json_data FROM meta_task_def WHERE tenant_id = ? AND name = ?";
 
         return queryWithTransaction(
                 READ_ONE_TASKDEF_QUERY,
-                q -> q.addParameter(name).executeAndFetchFirst(TaskDef.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(TaskDef.class));
     }
 
     private String insertOrUpdateTaskDef(TaskDef taskDef) {
         final String UPDATE_TASKDEF_QUERY =
-                "UPDATE meta_task_def SET json_data = ?, modified_on = CURRENT_TIMESTAMP WHERE name = ?";
+                "UPDATE meta_task_def SET json_data = ?, modified_on = CURRENT_TIMESTAMP "
+                        + "WHERE tenant_id = ? AND name = ?";
 
         final String INSERT_TASKDEF_QUERY =
-                "INSERT INTO meta_task_def (name, json_data) VALUES (?, ?)";
+                "INSERT INTO meta_task_def (tenant_id, name, json_data) VALUES (?, ?, ?)";
 
         return getWithRetriedTransactions(
                 tx -> {
@@ -94,6 +103,7 @@ public class SqliteTaskMetadataDAO extends SqliteBaseDAO {
                             update -> {
                                 int result =
                                         update.addJsonParameter(taskDef)
+                                                .addParameter(TenantContext.getTenantId())
                                                 .addParameter(taskDef.getName())
                                                 .executeUpdate();
                                 if (result == 0) {
@@ -101,7 +111,8 @@ public class SqliteTaskMetadataDAO extends SqliteBaseDAO {
                                             tx,
                                             INSERT_TASKDEF_QUERY,
                                             insert ->
-                                                    insert.addParameter(taskDef.getName())
+                                                    insert.addParameter(TenantContext.getTenantId())
+                                                            .addParameter(taskDef.getName())
                                                             .addJsonParameter(taskDef)
                                                             .executeUpdate());
                                 }
@@ -111,8 +122,12 @@ public class SqliteTaskMetadataDAO extends SqliteBaseDAO {
     }
 
     private List<TaskDef> findAllTaskDefs(Connection tx) {
-        final String READ_ALL_TASKDEF_QUERY = "SELECT json_data FROM meta_task_def";
+        final String READ_ALL_TASKDEF_QUERY =
+                "SELECT json_data FROM meta_task_def WHERE tenant_id = ?";
 
-        return query(tx, READ_ALL_TASKDEF_QUERY, q -> q.executeAndFetch(TaskDef.class));
+        return query(
+                tx,
+                READ_ALL_TASKDEF_QUERY,
+                q -> q.addParameter(TenantContext.getTenantId()).executeAndFetch(TaskDef.class));
     }
 }

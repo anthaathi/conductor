@@ -10,6 +10,9 @@ vi.mock("@mui/icons-material/WebhookOutlined", () => ({ default: () => null }));
 vi.mock("@mui/icons-material/SmartToyOutlined", () => ({
   default: () => null,
 }));
+vi.mock("@mui/icons-material/BusinessOutlined", () => ({
+  default: () => null,
+}));
 vi.mock("components/providers/sidebar/RunWorkflowButton", () => ({
   default: () => null,
 }));
@@ -50,6 +53,7 @@ vi.mock("utils/constants/route", () => ({
   SKILLS_URL: { BASE: "/skills" },
   TASK_DEF_URL: { BASE: "/taskDef", NAME: "/taskDef/:name" },
   TASK_QUEUE_URL: { BASE: "/taskQueue" },
+  TENANTS_URL: { BASE: "/tenants" },
   WORKFLOW_DEFINITION_URL: {
     BASE: "/workflowDef",
     NAME_VERSION: "/workflowDef/:name/:version",
@@ -196,6 +200,38 @@ describe("getCoreSidebarItems", () => {
       expect(schedulerDef?.position).toBeGreaterThan(
         eventHandler?.position ?? 0,
       );
+    });
+  });
+
+  describe("tenants item", () => {
+    it("is present as a root-level item", () => {
+      const tenants = findItem(items, "tenantsItem");
+      expect(tenants).toBeDefined();
+    });
+
+    it("links to the tenants page", () => {
+      const tenants = findItem(items, "tenantsItem");
+      expect(tenants?.linkTo).toBe("/tenants");
+    });
+
+    it("is titled Tenants", () => {
+      const tenants = findItem(items, "tenantsItem");
+      expect(tenants?.title).toBe("Tenants");
+    });
+
+    it("is visible (not hidden) by default", () => {
+      const tenants = findItem(items, "tenantsItem");
+      expect(tenants?.hidden).toBe(false);
+    });
+
+    it("is positioned after definitions (300) and before help (400)", () => {
+      const tenants = findItem(items, "tenantsItem");
+      const definitions = findItem(items, "definitionsSubMenu");
+      const help = findItem(items, "helpMenu");
+      expect(tenants?.position).toBeGreaterThan(
+        definitions?.position ?? 0,
+      );
+      expect(tenants?.position).toBeLessThan(help?.position ?? Infinity);
     });
   });
 

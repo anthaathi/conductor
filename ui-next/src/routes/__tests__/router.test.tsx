@@ -83,6 +83,7 @@ vi.mock("utils/constants/route", () => ({
   TASK_DEF_URL: { BASE: "/taskDef", NAME: "/taskDef/:name" },
   TASK_EXECUTION_URL: { LIST: "/taskExecution" },
   TASK_QUEUE_URL: { BASE: "/taskQueue" },
+  TENANTS_URL: { BASE: "/tenants" },
   USER_MANAGEMENT_URL: { BASE: "/users" },
   WEBHOOK_ROUTE_URL: {
     NEW: "/webhook/new",
@@ -168,6 +169,9 @@ vi.mock("../pages/queueMonitor/TaskQueue", () => ({
 }));
 vi.mock("../pages/scheduler", () => ({
   Schedule: () => ({ type: "Schedule" }),
+}));
+vi.mock("pages/tenant", () => ({
+  Tenants: () => ({ type: "Tenants" }),
 }));
 
 vi.mock("react-router", () => ({
@@ -346,6 +350,17 @@ describe("router (OSS)", () => {
       );
 
       expect(wildcardRoutes.length).toBeGreaterThan(0);
+    });
+
+    it("should include a /tenants route with Tenants element", () => {
+      const routes = getRoutes();
+      const allRoutes = flattenRoutes(routes);
+
+      const tenantsRoute = allRoutes.find(
+        (route) => route.path === "/tenants",
+      );
+      expect(tenantsRoute).toBeDefined();
+      expect(tenantsRoute?.element).toBeDefined();
     });
 
     it("should have kitchen sink development routes with correct elements", () => {

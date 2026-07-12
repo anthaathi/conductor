@@ -22,6 +22,7 @@ import javax.sql.DataSource;
 import org.conductoross.conductor.postgres.dao.PostgresFileMetadataDAO;
 import org.conductoross.conductor.postgres.dao.PostgresSkillMetadataDAO;
 import org.conductoross.conductor.postgres.dao.PostgresSkillPackageDAO;
+import org.conductoross.conductor.postgres.dao.PostgresTenantDAO;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -80,6 +81,12 @@ public class PostgresConfiguration {
                 .outOfOrder(true)
                 .baselineOnMigrate(true)
                 .load();
+    }
+
+    @Bean
+    @DependsOn("flywayForPrimaryDb")
+    public PostgresTenantDAO postgresTenantDAO() {
+        return new PostgresTenantDAO(dataSource);
     }
 
     @Bean

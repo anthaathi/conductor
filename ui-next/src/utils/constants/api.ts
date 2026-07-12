@@ -23,3 +23,4 @@ export const INTEGRATIONS_API_URL = {
 export const WORKFLOW_METADATA_SHORT_URL =
   "/metadata/workflow?short=true&metadata=true";
 export const ROLES_API_BASE_URL = "/roles";
+export const TENANTS_API_BASE_URL = "/tenants";

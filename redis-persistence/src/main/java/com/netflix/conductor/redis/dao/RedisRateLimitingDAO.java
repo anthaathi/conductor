@@ -109,7 +109,7 @@ public class RedisRateLimitingDAO extends BaseDynoDAO implements RateLimitingDAO
             long currentTimeEpochMillis = System.currentTimeMillis();
             long currentTimeEpochMinusRateLimitBucket =
                     currentTimeEpochMillis - (rateLimitFrequencyInSeconds * 1000L);
-            String key = nsKey(TASK_RATE_LIMIT_BUCKET, task.getTaskDefName());
+            String key = tenantScopedNsKey(TASK_RATE_LIMIT_BUCKET, task.getTaskDefName());
             jedisProxy.zremrangeByScore(
                     key, "-inf", String.valueOf(currentTimeEpochMinusRateLimitBucket));
             int currentBucketCount =

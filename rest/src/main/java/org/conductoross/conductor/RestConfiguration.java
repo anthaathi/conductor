@@ -14,6 +14,9 @@ package org.conductoross.conductor;
 
 import java.util.Optional;
 
+import org.conductoross.conductor.core.tenant.TenantService;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer;
@@ -36,6 +39,17 @@ public class RestConfiguration implements WebMvcConfigurer {
     public RestConfiguration(Optional<SpaInterceptor> spaInterceptor) {
         this.spaInterceptor = spaInterceptor.orElse(null);
         log.info("spaInterceptor: {}", spaInterceptor);
+    }
+
+    @Bean
+    public FilterRegistrationBean<TenantContextFilter> tenantContextFilter(
+            TenantService tenantService) {
+        FilterRegistrationBean<TenantContextFilter> registration =
+                new FilterRegistrationBean<>(new TenantContextFilter(tenantService));
+        registration.addUrlPatterns("/api/*");
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
+        registration.setName("tenantContextFilter");
+        return registration;
     }
 
     @Override

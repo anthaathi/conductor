@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -55,11 +56,12 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
     public void saveExecutionRecord(WorkflowScheduleExecutionModel executionModel) {
         String sql =
                 "INSERT OR REPLACE INTO workflow_scheduled_executions "
-                        + "(execution_id, schedule_name, workflow_name, workflow_id, reason, "
+                        + "(tenant_id, execution_id, schedule_name, workflow_name, workflow_id, reason, "
                         + "stack_trace, state, scheduled_time, execution_time, start_workflow_request) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         jdbc.update(
                 sql,
+                TenantContext.getTenantId(),
                 executionModel.getExecutionId(),
                 executionModel.getScheduleName(),
                 executionModel.getWorkflowName(),
@@ -77,11 +79,16 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
             String query, String freeText, int start, int count, List<String> sort) {
         StringBuilder sql =
                 new StringBuilder(
-                        "SELECT execution_id FROM workflow_scheduled_executions WHERE 1=1");
+                        "SELECT execution_id FROM workflow_scheduled_executions "
+                                + "WHERE tenant_id = ?");
         StringBuilder countSql =
-                new StringBuilder("SELECT COUNT(*) FROM workflow_scheduled_executions WHERE 1=1");
+                new StringBuilder(
+                        "SELECT COUNT(*) FROM workflow_scheduled_executions "
+                                + "WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
         List<Object> countParams = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
+        countParams.add(TenantContext.getTenantId());
 
         SchedulerSearchQuery parsed = SchedulerSearchQuery.parse(query);
         if (parsed.hasScheduleNames()) {
@@ -168,12 +175,15 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
                 "SELECT execution_id, schedule_name, workflow_name, workflow_id, reason, "
                         + "stack_trace, state, scheduled_time, execution_time, start_workflow_request "
                         + "FROM workflow_scheduled_executions "
-                        + "WHERE execution_id IN ("
+                        + "WHERE tenant_id = ? AND execution_id IN ("
                         + placeholders
                         + ")";
 
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(TenantContext.getTenantId());
+        parameters.addAll(executionIds);
         List<WorkflowScheduleExecutionModel> results =
-                jdbc.query(sql, executionRowMapper(), executionIds.toArray());
+                jdbc.query(sql, executionRowMapper(), parameters.toArray());
 
         Map<String, WorkflowScheduleExecutionModel> resultMap = new HashMap<>();
         for (WorkflowScheduleExecutionModel model : results) {
@@ -187,9 +197,10 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
         String sql =
                 "SELECT execution_id, schedule_name, workflow_name, workflow_id, reason, "
                         + "stack_trace, state, scheduled_time, execution_time, start_workflow_request "
-                        + "FROM workflow_scheduled_executions WHERE execution_id = ?";
+                        + "FROM workflow_scheduled_executions "
+                        + "WHERE tenant_id = ? AND execution_id = ?";
         List<WorkflowScheduleExecutionModel> results =
-                jdbc.query(sql, executionRowMapper(), executionId);
+                jdbc.query(sql, executionRowMapper(), TenantContext.getTenantId(), executionId);
         return results.isEmpty() ? null : results.get(0);
     }
 
@@ -198,6 +209,7 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
         String findSchedulesSql =
                 "SELECT schedule_name, COUNT(*) AS cnt "
                         + "FROM workflow_scheduled_executions "
+                        + "WHERE tenant_id = ? "
                         + "GROUP BY schedule_name "
                         + "HAVING COUNT(*) > ?";
 
@@ -205,19 +217,27 @@ public class SqliteSchedulerArchivalDAO implements SchedulerArchivalDAO {
                 jdbc.query(
                         findSchedulesSql,
                         (rs, rowNum) -> rs.getString("schedule_name"),
+                        TenantContext.getTenantId(),
                         archivalMaxRecordThreshold);
 
         for (String scheduleName : scheduleNames) {
             String deleteSql =
                     "DELETE FROM workflow_scheduled_executions "
-                            + "WHERE schedule_name = ? "
+                            + "WHERE tenant_id = ? AND schedule_name = ? "
                             + "AND execution_id NOT IN ("
                             + "  SELECT execution_id FROM workflow_scheduled_executions "
-                            + "  WHERE schedule_name = ? "
+                            + "  WHERE tenant_id = ? AND schedule_name = ? "
                             + "  ORDER BY scheduled_time DESC "
                             + "  LIMIT ?"
                             + ")";
-            int deleted = jdbc.update(deleteSql, scheduleName, scheduleName, archivalMaxRecords);
+            int deleted =
+                    jdbc.update(
+                            deleteSql,
+                            TenantContext.getTenantId(),
+                            scheduleName,
+                            TenantContext.getTenantId(),
+                            scheduleName,
+                            archivalMaxRecords);
             if (deleted > 0) {
                 log.info(
                         "Cleaned up {} old archival records for schedule: {}",

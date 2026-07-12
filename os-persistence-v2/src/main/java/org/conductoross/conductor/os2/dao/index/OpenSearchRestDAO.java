@@ -29,6 +29,7 @@ import org.apache.http.entity.ContentType;
 import org.apache.http.nio.entity.NByteArrayEntity;
 import org.apache.http.nio.entity.NStringEntity;
 import org.apache.http.util.EntityUtils;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.conductoross.conductor.os2.config.OpenSearchProperties;
 import org.conductoross.conductor.os2.dao.query.parser.internal.ParserException;
 import org.joda.time.DateTime;
@@ -490,11 +491,13 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
         try {
             long startTime = Instant.now().toEpochMilli();
             String workflowId = workflow.getWorkflowId();
-            byte[] docBytes = objectMapper.writeValueAsBytes(workflow);
+            ObjectNode document = objectMapper.valueToTree(workflow);
+            document.put("tenantId", TenantContext.getTenantId());
+            byte[] docBytes = objectMapper.writeValueAsBytes(document);
 
             IndexRequest request =
                     new IndexRequest(workflowIndexName)
-                            .id(workflowId)
+                            .id(tenantDocumentId(workflowId))
                             .source(docBytes, XContentType.JSON);
             openSearchClient.index(request, RequestOptions.DEFAULT);
             long endTime = Instant.now().toEpochMilli();
@@ -511,7 +514,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncIndexWorkflow(WorkflowSummary workflow) {
-        return CompletableFuture.runAsync(() -> indexWorkflow(workflow), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> indexWorkflow(workflow)),
+                executorService);
     }
 
     @Override
@@ -520,7 +526,9 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
             long startTime = Instant.now().toEpochMilli();
             String taskId = task.getTaskId();
 
-            indexObject(taskIndexName, TASK_DOC_TYPE, taskId, task);
+            ObjectNode document = objectMapper.valueToTree(task);
+            document.put("tenantId", TenantContext.getTenantId());
+            indexObject(taskIndexName, TASK_DOC_TYPE, tenantDocumentId(taskId), document);
             long endTime = Instant.now().toEpochMilli();
             logger.debug(
                     "Time taken {} for  indexing task:{} in workflow: {}",
@@ -537,7 +545,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncIndexTask(TaskSummary task) {
-        return CompletableFuture.runAsync(() -> indexTask(task), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> indexTask(task)),
+                executorService);
     }
 
     @Override
@@ -552,7 +563,9 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
             byte[] docBytes;
             try {
-                docBytes = objectMapper.writeValueAsBytes(log);
+                ObjectNode document = objectMapper.valueToTree(log);
+                document.put("tenantId", TenantContext.getTenantId());
+                docBytes = objectMapper.writeValueAsBytes(document);
             } catch (JsonProcessingException e) {
                 logger.error("Failed to convert task log to JSON for task {}", log.getTaskId());
                 continue;
@@ -580,7 +593,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddTaskExecutionLogs(List<TaskExecLog> logs) {
-        return CompletableFuture.runAsync(() -> addTaskExecutionLogs(logs), logExecutorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> addTaskExecutionLogs(logs)),
+                logExecutorService);
     }
 
     @Override
@@ -701,6 +717,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
             doc.put("payload", message.getPayload());
             doc.put("queue", queue);
             doc.put("created", System.currentTimeMillis());
+            doc.put("tenantId", TenantContext.getTenantId());
 
             indexObject(messageIndexName, MSG_DOC_TYPE, doc);
             long endTime = Instant.now().toEpochMilli();
@@ -716,7 +733,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddMessage(String queue, Message message) {
-        return CompletableFuture.runAsync(() -> addMessage(queue, message), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> addMessage(queue, message)),
+                executorService);
     }
 
     @Override
@@ -732,7 +752,9 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
                             + "."
                             + eventExecution.getId();
 
-            indexObject(eventIndexName, EVENT_DOC_TYPE, id, eventExecution);
+            ObjectNode document = objectMapper.valueToTree(eventExecution);
+            document.put("tenantId", TenantContext.getTenantId());
+            indexObject(eventIndexName, EVENT_DOC_TYPE, tenantDocumentId(id), document);
             long endTime = Instant.now().toEpochMilli();
             logger.debug(
                     "Time taken {} for indexing event execution: {}",
@@ -748,8 +770,12 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncAddEventExecution(EventExecution eventExecution) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> addEventExecution(eventExecution), logExecutorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> addEventExecution(eventExecution)),
+                logExecutorService);
     }
 
     @Override
@@ -820,7 +846,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
     @Override
     public void removeWorkflow(String workflowId) {
         long startTime = Instant.now().toEpochMilli();
-        DeleteRequest request = new DeleteRequest(workflowIndexName, workflowId);
+        DeleteRequest request = new DeleteRequest(workflowIndexName, tenantDocumentId(workflowId));
 
         try {
             DeleteResponse response = openSearchClient.delete(request, RequestOptions.DEFAULT);
@@ -842,7 +868,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncRemoveWorkflow(String workflowId) {
-        return CompletableFuture.runAsync(() -> removeWorkflow(workflowId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeWorkflow(workflowId)),
+                executorService);
     }
 
     @Override
@@ -853,7 +882,8 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
             }
 
             long startTime = Instant.now().toEpochMilli();
-            UpdateRequest request = new UpdateRequest(workflowIndexName, workflowInstanceId);
+            UpdateRequest request =
+                    new UpdateRequest(workflowIndexName, tenantDocumentId(workflowInstanceId));
             Map<String, Object> source =
                     IntStream.range(0, keys.length)
                             .boxed()
@@ -894,7 +924,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
             return;
         }
 
-        DeleteRequest request = new DeleteRequest(taskIndexName, taskId);
+        DeleteRequest request = new DeleteRequest(taskIndexName, tenantDocumentId(taskId));
 
         try {
             DeleteResponse response = openSearchClient.delete(request, RequestOptions.DEFAULT);
@@ -922,7 +952,10 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
 
     @Override
     public CompletableFuture<Void> asyncRemoveTask(String workflowId, String taskId) {
-        return CompletableFuture.runAsync(() -> removeTask(workflowId, taskId), executorService);
+        String tenantId = TenantContext.getTenantId();
+        return CompletableFuture.runAsync(
+                () -> TenantContext.runWithTenant(tenantId, () -> removeTask(workflowId, taskId)),
+                executorService);
     }
 
     @Override
@@ -933,7 +966,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
             }
 
             long startTime = Instant.now().toEpochMilli();
-            UpdateRequest request = new UpdateRequest(taskIndexName, taskId);
+            UpdateRequest request = new UpdateRequest(taskIndexName, tenantDocumentId(taskId));
             Map<String, Object> source =
                     IntStream.range(0, keys.length)
                             .boxed()
@@ -960,20 +993,29 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
     @Override
     public CompletableFuture<Void> asyncUpdateTask(
             String workflowId, String taskId, String[] keys, Object[] values) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> updateTask(workflowId, taskId, keys, values), executorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> updateTask(workflowId, taskId, keys, values)),
+                executorService);
     }
 
     @Override
     public CompletableFuture<Void> asyncUpdateWorkflow(
             String workflowInstanceId, String[] keys, Object[] values) {
+        String tenantId = TenantContext.getTenantId();
         return CompletableFuture.runAsync(
-                () -> updateWorkflow(workflowInstanceId, keys, values), executorService);
+                () ->
+                        TenantContext.runWithTenant(
+                                tenantId, () -> updateWorkflow(workflowInstanceId, keys, values)),
+                executorService);
     }
 
     @Override
     public String get(String workflowInstanceId, String fieldToGet) {
-        GetRequest request = new GetRequest(workflowIndexName, workflowInstanceId);
+        GetRequest request =
+                new GetRequest(workflowIndexName, tenantDocumentId(workflowInstanceId));
         GetResponse response;
         try {
             response = openSearchClient.get(request, RequestOptions.DEFAULT);
@@ -1076,7 +1118,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
         SearchResponse response = openSearchClient.search(searchRequest, RequestOptions.DEFAULT);
 
         List<String> result = new LinkedList<>();
-        response.getHits().forEach(hit -> result.add(hit.getId()));
+        response.getHits().forEach(hit -> result.add(entityIdFromDocumentId(hit.getId())));
         long count = response.getHits().getTotalHits().value;
         return new SearchResult<>(count, result);
     }
@@ -1128,7 +1170,7 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
         if (idOnly) {
             result =
                     Arrays.stream(searchHits.getHits())
-                            .map(hit -> clazz.cast(hit.getId()))
+                            .map(hit -> clazz.cast(entityIdFromDocumentId(hit.getId())))
                             .collect(Collectors.toList());
         } else {
             result =
@@ -1324,6 +1366,17 @@ public class OpenSearchRestDAO extends OpenSearchBaseDAO implements IndexDAO {
                                     entry.getValue().getBulkRequest().numberOfActions());
                             indexBulkRequest(entry.getKey());
                         });
+    }
+
+    static String tenantDocumentId(String entityId) {
+        return TenantContext.getTenantId() + '\0' + entityId;
+    }
+
+    private static String entityIdFromDocumentId(String documentId) {
+        String tenantPrefix = TenantContext.getTenantId() + '\0';
+        return documentId.startsWith(tenantPrefix)
+                ? documentId.substring(tenantPrefix.length())
+                : documentId;
     }
 
     private static class BulkRequests {

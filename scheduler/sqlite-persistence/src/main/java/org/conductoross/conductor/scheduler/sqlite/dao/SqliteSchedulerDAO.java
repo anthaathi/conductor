@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
@@ -56,8 +57,10 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
     @Override
     public void updateSchedule(WorkflowScheduleModel schedule) {
         jdbc.update(
-                "INSERT OR REPLACE INTO scheduler (scheduler_name, workflow_name, json_data, next_run_time) "
-                        + "VALUES (?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO scheduler "
+                        + "(tenant_id, scheduler_name, workflow_name, json_data, next_run_time) "
+                        + "VALUES (?, ?, ?, ?, ?)",
+                TenantContext.getTenantId(),
                 schedule.getName(),
                 schedule.getStartWorkflowRequest() != null
                         ? schedule.getStartWorkflowRequest().getName()
@@ -66,25 +69,32 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
                 schedule.getNextRunTime());
         // Reset the cached next-run-time so SchedulerService can set a fresh value
         // via setNextRunTimeInEpoch after recomputing the schedule.
-        jdbc.update("DELETE FROM scheduler_next_run WHERE key = ?", schedule.getName());
+        jdbc.update(
+                "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND key = ?",
+                TenantContext.getTenantId(),
+                schedule.getName());
     }
 
     @Override
     public WorkflowScheduleModel findScheduleByName(String name) {
-        String sql = "SELECT json_data FROM scheduler WHERE scheduler_name = ?";
-        List<WorkflowScheduleModel> results = jdbc.query(sql, scheduleRowMapper(), name);
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?";
+        List<WorkflowScheduleModel> results =
+                jdbc.query(sql, scheduleRowMapper(), TenantContext.getTenantId(), name);
         return results.isEmpty() ? null : results.get(0);
     }
 
     @Override
     public List<WorkflowScheduleModel> getAllSchedules() {
-        return jdbc.query("SELECT json_data FROM scheduler", scheduleRowMapper());
+        return jdbc.query(
+                "SELECT json_data FROM scheduler WHERE tenant_id = ?",
+                scheduleRowMapper(),
+                TenantContext.getTenantId());
     }
 
     @Override
     public List<WorkflowScheduleModel> findAllSchedules(String workflowName) {
-        String sql = "SELECT json_data FROM scheduler WHERE workflow_name = ?";
-        return jdbc.query(sql, scheduleRowMapper(), workflowName);
+        String sql = "SELECT json_data FROM scheduler WHERE tenant_id = ? AND workflow_name = ?";
+        return jdbc.query(sql, scheduleRowMapper(), TenantContext.getTenantId(), workflowName);
     }
 
     @Override
@@ -94,9 +104,14 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
         }
         String placeholders = names.stream().map(n -> "?").collect(Collectors.joining(", "));
         String sql =
-                "SELECT json_data FROM scheduler WHERE scheduler_name IN (" + placeholders + ")";
+                "SELECT json_data FROM scheduler WHERE tenant_id = ? AND scheduler_name IN ("
+                        + placeholders
+                        + ")";
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(TenantContext.getTenantId());
+        parameters.addAll(names);
         List<WorkflowScheduleModel> schedules =
-                jdbc.query(sql, scheduleRowMapper(), names.toArray(new Object[0]));
+                jdbc.query(sql, scheduleRowMapper(), parameters.toArray());
         Map<String, WorkflowScheduleModel> result = new HashMap<>();
         for (WorkflowScheduleModel s : schedules) {
             result.put(s.getName(), s);
@@ -106,18 +121,29 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
 
     @Override
     public void deleteWorkflowSchedule(String name) {
-        jdbc.update("DELETE FROM scheduler_execution WHERE schedule_name = ?", name);
-        jdbc.update("DELETE FROM scheduler_next_run WHERE key = ?", name);
-        jdbc.update("DELETE FROM scheduler WHERE scheduler_name = ?", name);
+        jdbc.update(
+                "DELETE FROM scheduler_execution WHERE tenant_id = ? AND schedule_name = ?",
+                TenantContext.getTenantId(),
+                name);
+        jdbc.update(
+                "DELETE FROM scheduler_next_run WHERE tenant_id = ? AND key = ?",
+                TenantContext.getTenantId(),
+                name);
+        jdbc.update(
+                "DELETE FROM scheduler WHERE tenant_id = ? AND scheduler_name = ?",
+                TenantContext.getTenantId(),
+                name);
     }
 
     @Override
     public void saveExecutionRecord(WorkflowScheduleExecutionModel execution) {
         String sql =
-                "INSERT OR REPLACE INTO scheduler_execution (execution_id, schedule_name, state, json_data) "
-                        + "VALUES (?, ?, ?, ?)";
+                "INSERT OR REPLACE INTO scheduler_execution "
+                        + "(tenant_id, execution_id, schedule_name, state, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?)";
         jdbc.update(
                 sql,
+                TenantContext.getTenantId(),
                 execution.getExecutionId(),
                 execution.getScheduleName(),
                 execution.getState() != null ? execution.getState().name() : null,
@@ -126,30 +152,39 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
 
     @Override
     public WorkflowScheduleExecutionModel readExecutionRecord(String executionId) {
-        String sql = "SELECT json_data FROM scheduler_execution WHERE execution_id = ?";
+        String sql =
+                "SELECT json_data FROM scheduler_execution "
+                        + "WHERE tenant_id = ? AND execution_id = ?";
         List<WorkflowScheduleExecutionModel> results =
-                jdbc.query(sql, executionRowMapper(), executionId);
+                jdbc.query(sql, executionRowMapper(), TenantContext.getTenantId(), executionId);
         return results.isEmpty() ? null : results.get(0);
     }
 
     @Override
     public void removeExecutionRecord(String executionId) {
-        jdbc.update("DELETE FROM scheduler_execution WHERE execution_id = ?", executionId);
+        jdbc.update(
+                "DELETE FROM scheduler_execution WHERE tenant_id = ? AND execution_id = ?",
+                TenantContext.getTenantId(),
+                executionId);
     }
 
     @Override
     public List<String> getPendingExecutionRecordIds() {
         return jdbc.queryForList(
-                "SELECT execution_id FROM scheduler_execution WHERE state = 'POLLED'",
-                String.class);
+                "SELECT execution_id FROM scheduler_execution "
+                        + "WHERE tenant_id = ? AND state = 'POLLED'",
+                String.class,
+                TenantContext.getTenantId());
     }
 
     @Override
     public long getNextRunTimeInEpoch(String scheduleName) {
         List<Long> results =
                 jdbc.queryForList(
-                        "SELECT epoch_millis FROM scheduler_next_run WHERE key = ?",
+                        "SELECT epoch_millis FROM scheduler_next_run "
+                                + "WHERE tenant_id = ? AND key = ?",
                         Long.class,
+                        TenantContext.getTenantId(),
                         scheduleName);
         if (results.isEmpty() || results.get(0) == null) {
             return -1L;
@@ -162,7 +197,9 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
         // INSERT OR REPLACE accepts any key: schedule names (single-cron) and JSON payload
         // strings like {"name":"s","cron":"...","id":0} (multi-cron) both work.
         jdbc.update(
-                "INSERT OR REPLACE INTO scheduler_next_run (key, epoch_millis) VALUES (?, ?)",
+                "INSERT OR REPLACE INTO scheduler_next_run "
+                        + "(tenant_id, key, epoch_millis) VALUES (?, ?, ?)",
+                TenantContext.getTenantId(),
                 scheduleName,
                 epochMillis);
     }
@@ -176,10 +213,14 @@ public class SqliteSchedulerDAO implements SchedulerDAO {
             int start,
             int size,
             List<String> sortOptions) {
-        StringBuilder sql = new StringBuilder("SELECT json_data FROM scheduler WHERE 1=1");
-        StringBuilder countSql = new StringBuilder("SELECT COUNT(*) FROM scheduler WHERE 1=1");
+        StringBuilder sql =
+                new StringBuilder("SELECT json_data FROM scheduler WHERE tenant_id = ?");
+        StringBuilder countSql =
+                new StringBuilder("SELECT COUNT(*) FROM scheduler WHERE tenant_id = ?");
         List<Object> params = new ArrayList<>();
         List<Object> countParams = new ArrayList<>();
+        params.add(TenantContext.getTenantId());
+        countParams.add(TenantContext.getTenantId());
 
         if (workflowName != null && !workflowName.isEmpty()) {
             sql.append(" AND workflow_name = ?");

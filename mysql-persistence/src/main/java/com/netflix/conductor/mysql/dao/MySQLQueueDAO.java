@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.core.events.queue.Message;
@@ -99,11 +100,15 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
     public List<String> peekFirstIds(String queueName, int count) {
         final String SQL =
                 "SELECT message_id FROM queue_message "
-                        + "WHERE queue_name = ? AND popped = false "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND popped = false "
                         + "ORDER BY deliver_on, priority DESC, created_on LIMIT ?";
         return queryWithTransaction(
                 SQL,
-                q -> q.addParameter(queueName).addParameter(count).executeScalarList(String.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(count)
+                                .executeScalarList(String.class));
     }
 
     @Override
@@ -128,6 +133,23 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         return messages;
     }
 
+    /**
+     * Internal decider/system-task worker poll: returns messages from <em>all</em> tenants for the
+     * given queue, each {@link Message} populated with its owning {@code tenantId}. This is the
+     * only cross-tenant read in the queue DAO; external worker {@link #pollMessages} remains scoped
+     * to the current {@link TenantContext}.
+     */
+    @Override
+    public List<Message> pollMessagesAcrossTenants(String queueName, int count, int timeout) {
+        List<Message> messages =
+                getWithTransactionWithOutErrorPropagation(
+                        tx -> popMessagesAcrossTenants(tx, queueName, count, timeout));
+        if (messages == null) {
+            return new ArrayList<>();
+        }
+        return messages;
+    }
+
     @Override
     public void remove(String queueName, String messageId) {
         withTransaction(tx -> removeMessage(tx, queueName, messageId));
@@ -135,9 +157,16 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
 
     @Override
     public int getSize(String queueName) {
-        final String GET_QUEUE_SIZE = "SELECT COUNT(*) FROM queue_message WHERE queue_name = ?";
+        final String GET_QUEUE_SIZE =
+                "SELECT COUNT(*) FROM queue_message WHERE tenant_id = ? AND queue_name = ?";
         return queryWithTransaction(
-                GET_QUEUE_SIZE, q -> ((Long) q.addParameter(queueName).executeCount()).intValue());
+                GET_QUEUE_SIZE,
+                q ->
+                        ((Long)
+                                        q.addParameter(TenantContext.getTenantId())
+                                                .addParameter(queueName)
+                                                .executeCount())
+                                .intValue());
     }
 
     @Override
@@ -145,18 +174,55 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         return getWithRetriedTransactions(tx -> removeMessage(tx, queueName, messageId));
     }
 
+    /**
+     * Acknowledges a message in a specific tenant without relying on the request-scoped {@link
+     * TenantContext}. Binds {@code tenantId} directly — more direct than the default's context
+     * switch because the (tenant_id, queue_name, message_id) primary key accepts it natively.
+     */
+    @Override
+    public boolean ackAcrossTenants(String queueName, String messageId, String tenantId) {
+        return getWithRetriedTransactions(tx -> removeMessage(tx, queueName, messageId, tenantId));
+    }
+
     @Override
     public boolean setUnackTimeout(String queueName, String messageId, long unackTimeout) {
         long updatedOffsetTimeInSecond = unackTimeout / 1000;
 
         final String UPDATE_UNACK_TIMEOUT =
-                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP) WHERE queue_name = ? AND message_id = ?";
+                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP) "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
 
         return queryWithTransaction(
                         UPDATE_UNACK_TIMEOUT,
                         q ->
                                 q.addParameter(updatedOffsetTimeInSecond)
                                         .addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
+                                        .addParameter(queueName)
+                                        .addParameter(messageId)
+                                        .executeUpdate())
+                == 1;
+    }
+
+    /**
+     * Extends the lease of a message in a specific tenant directly via the composite primary key,
+     * avoiding a {@link TenantContext} switch.
+     */
+    @Override
+    public boolean setUnackTimeoutAcrossTenants(
+            String queueName, String messageId, String tenantId, long unackTimeout) {
+        long updatedOffsetTimeInSecond = unackTimeout / 1000;
+
+        final String UPDATE_UNACK_TIMEOUT =
+                "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP) "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
+
+        return queryWithTransaction(
+                        UPDATE_UNACK_TIMEOUT,
+                        q ->
+                                q.addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(tenantId)
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .executeUpdate())
@@ -171,13 +237,14 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         // mirroring the ZADD LT semantics used by the Redis implementation.
         final String UPDATE_UNACK_TIMEOUT_IF_SHORTER =
                 "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)"
-                        + " WHERE queue_name = ? AND message_id = ? AND deliver_on > TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)";
+                        + " WHERE tenant_id = ? AND queue_name = ? AND message_id = ? AND deliver_on > TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)";
 
         return queryWithTransaction(
                         UPDATE_UNACK_TIMEOUT_IF_SHORTER,
                         q ->
                                 q.addParameter(updatedOffsetTimeInSecond)
                                         .addParameter(updatedOffsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .addParameter(updatedOffsetTimeInSecond)
@@ -187,27 +254,36 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
 
     @Override
     public void flush(String queueName) {
-        final String FLUSH_QUEUE = "DELETE FROM queue_message WHERE queue_name = ?";
-        executeWithTransaction(FLUSH_QUEUE, q -> q.addParameter(queueName).executeDelete());
+        final String FLUSH_QUEUE =
+                "DELETE FROM queue_message WHERE tenant_id = ? AND queue_name = ?";
+        executeWithTransaction(
+                FLUSH_QUEUE,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeDelete());
     }
 
     @Override
     public Map<String, Long> queuesDetail() {
         final String GET_QUEUES_DETAIL =
-                "SELECT queue_name, (SELECT count(*) FROM queue_message WHERE popped = false AND queue_name = q.queue_name) AS size FROM queue q";
+                "SELECT queue_name, (SELECT count(*) FROM queue_message WHERE tenant_id = ? AND popped = false AND queue_name = q.queue_name) AS size "
+                        + "FROM queue q WHERE q.tenant_id = ?";
         return queryWithTransaction(
                 GET_QUEUES_DETAIL,
                 q ->
-                        q.executeAndFetch(
-                                rs -> {
-                                    Map<String, Long> detail = Maps.newHashMap();
-                                    while (rs.next()) {
-                                        String queueName = rs.getString("queue_name");
-                                        Long size = rs.getLong("size");
-                                        detail.put(queueName, size);
-                                    }
-                                    return detail;
-                                }));
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(
+                                        rs -> {
+                                            Map<String, Long> detail = Maps.newHashMap();
+                                            while (rs.next()) {
+                                                String queueName = rs.getString("queue_name");
+                                                Long size = rs.getLong("size");
+                                                detail.put(queueName, size);
+                                            }
+                                            return detail;
+                                        }));
     }
 
     @Override
@@ -215,42 +291,50 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         // @formatter:off
         final String GET_QUEUES_DETAIL_VERBOSE =
                 "SELECT queue_name, \n"
-                        + "       (SELECT count(*) FROM queue_message WHERE popped = false AND queue_name = q.queue_name) AS size,\n"
-                        + "       (SELECT count(*) FROM queue_message WHERE popped = true AND queue_name = q.queue_name) AS uacked \n"
-                        + "FROM queue q";
+                        + "       (SELECT count(*) FROM queue_message WHERE tenant_id = ? AND popped = false AND queue_name = q.queue_name) AS size,\n"
+                        + "       (SELECT count(*) FROM queue_message WHERE tenant_id = ? AND popped = true AND queue_name = q.queue_name) AS uacked \n"
+                        + "FROM queue q WHERE q.tenant_id = ?";
         // @formatter:on
 
         return queryWithTransaction(
                 GET_QUEUES_DETAIL_VERBOSE,
                 q ->
-                        q.executeAndFetch(
-                                rs -> {
-                                    Map<String, Map<String, Map<String, Long>>> result =
-                                            Maps.newHashMap();
-                                    while (rs.next()) {
-                                        String queueName = rs.getString("queue_name");
-                                        Long size = rs.getLong("size");
-                                        Long queueUnacked = rs.getLong("uacked");
-                                        result.put(
-                                                queueName,
-                                                ImmutableMap.of(
-                                                        "a",
-                                                        ImmutableMap
-                                                                .of( // sharding not implemented,
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(
+                                        rs -> {
+                                            Map<String, Map<String, Map<String, Long>>> result =
+                                                    Maps.newHashMap();
+                                            while (rs.next()) {
+                                                String queueName = rs.getString("queue_name");
+                                                Long size = rs.getLong("size");
+                                                Long queueUnacked = rs.getLong("uacked");
+                                                result.put(
+                                                        queueName,
+                                                        ImmutableMap.of(
+                                                                "a",
+                                                                ImmutableMap.of( // sharding not
+                                                                        // implemented,
                                                                         // returning only
-                                                                        // one shard with all the
+                                                                        // one shard with
+                                                                        // all the
                                                                         // info
                                                                         "size",
                                                                         size,
                                                                         "uacked",
                                                                         queueUnacked)));
-                                    }
-                                    return result;
-                                }));
+                                            }
+                                            return result;
+                                        }));
     }
 
     /**
-     * Un-pop all un-acknowledged messages for all queues.
+     * Un-pop all un-acknowledged messages for all queues across <em>all</em> tenants.
+     *
+     * <p>This is an internal cross-tenant maintenance operation: the unack reaper runs on a
+     * background thread with no request-scoped {@link TenantContext} and must restore visibility
+     * for every tenant's expired messages.
      *
      * @since 1.11.6
      */
@@ -266,8 +350,13 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
     @Override
     public void processUnacks(String queueName) {
         final String PROCESS_UNACKS =
-                "UPDATE queue_message SET popped = false WHERE queue_name = ? AND popped = true AND TIMESTAMPADD(SECOND,-60,CURRENT_TIMESTAMP)  > deliver_on";
-        executeWithTransaction(PROCESS_UNACKS, q -> q.addParameter(queueName).executeUpdate());
+                "UPDATE queue_message SET popped = false WHERE tenant_id = ? AND queue_name = ? AND popped = true AND TIMESTAMPADD(SECOND,-60,CURRENT_TIMESTAMP)  > deliver_on";
+        executeWithTransaction(
+                PROCESS_UNACKS,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .executeUpdate());
     }
 
     @Override
@@ -275,13 +364,14 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         long offsetTimeInSecond = 0; // Reset to 0
         final String SET_OFFSET_TIME =
                 "UPDATE queue_message SET offset_time_seconds = ?, deliver_on = TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP) \n"
-                        + "WHERE queue_name = ? AND message_id = ?";
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
 
         return queryWithTransaction(
                 SET_OFFSET_TIME,
                 q ->
                         q.addParameter(offsetTimeInSecond)
                                         .addParameter(offsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .executeUpdate()
@@ -290,11 +380,15 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
 
     private boolean existsMessage(Connection connection, String queueName, String messageId) {
         final String EXISTS_MESSAGE =
-                "SELECT EXISTS(SELECT 1 FROM queue_message WHERE queue_name = ? AND message_id = ?)";
+                "SELECT EXISTS(SELECT 1 FROM queue_message WHERE tenant_id = ? AND queue_name = ? AND message_id = ?)";
         return query(
                 connection,
                 EXISTS_MESSAGE,
-                q -> q.addParameter(queueName).addParameter(messageId).exists());
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(messageId)
+                                .exists());
     }
 
     private void pushMessage(
@@ -308,7 +402,8 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         createQueueIfNotExists(connection, queueName);
 
         String UPDATE_MESSAGE =
-                "UPDATE queue_message SET payload=?, deliver_on=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP) WHERE queue_name = ? AND message_id = ?";
+                "UPDATE queue_message SET payload=?, deliver_on=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP) "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
         int rowsUpdated =
                 query(
                         connection,
@@ -316,18 +411,22 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
                         q ->
                                 q.addParameter(payload)
                                         .addParameter(offsetTimeInSecond)
+                                        .addParameter(TenantContext.getTenantId())
                                         .addParameter(queueName)
                                         .addParameter(messageId)
                                         .executeUpdate());
 
         if (rowsUpdated == 0) {
             String PUSH_MESSAGE =
-                    "INSERT INTO queue_message (deliver_on, queue_name, message_id, priority, offset_time_seconds, payload) VALUES (TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP), ?, ?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload), deliver_on=VALUES(deliver_on)";
+                    "INSERT INTO queue_message (tenant_id, deliver_on, queue_name, message_id, priority, offset_time_seconds, payload) "
+                            + "VALUES (?, TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP), ?, ?,?,?,?) "
+                            + "ON DUPLICATE KEY UPDATE payload=VALUES(payload), deliver_on=VALUES(deliver_on)";
             execute(
                     connection,
                     PUSH_MESSAGE,
                     q ->
-                            q.addParameter(offsetTimeInSecond)
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(offsetTimeInSecond)
                                     .addParameter(queueName)
                                     .addParameter(messageId)
                                     .addParameter(priority)
@@ -338,12 +437,21 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
     }
 
     private boolean removeMessage(Connection connection, String queueName, String messageId) {
+        return removeMessage(connection, queueName, messageId, TenantContext.getTenantId());
+    }
+
+    private boolean removeMessage(
+            Connection connection, String queueName, String messageId, String tenantId) {
         final String REMOVE_MESSAGE =
-                "DELETE FROM queue_message WHERE queue_name = ? AND message_id = ?";
+                "DELETE FROM queue_message WHERE tenant_id = ? AND queue_name = ? AND message_id = ?";
         return query(
                 connection,
                 REMOVE_MESSAGE,
-                q -> q.addParameter(queueName).addParameter(messageId).executeDelete());
+                q ->
+                        q.addParameter(tenantId)
+                                .addParameter(queueName)
+                                .addParameter(messageId)
+                                .executeDelete());
     }
 
     private List<Message> peekMessages(Connection connection, String queueName, int count) {
@@ -352,7 +460,45 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
         }
 
         final String PEEK_MESSAGES =
-                "SELECT message_id, priority, payload FROM queue_message use index(combo_queue_message) WHERE queue_name = ? AND popped = false AND deliver_on <= TIMESTAMPADD(MICROSECOND, 1000, CURRENT_TIMESTAMP) ORDER BY priority DESC, deliver_on, created_on LIMIT ?";
+                "SELECT message_id, priority, payload FROM queue_message use index(combo_queue_message) "
+                        + "WHERE tenant_id = ? AND queue_name = ? AND popped = false AND deliver_on <= TIMESTAMPADD(MICROSECOND, 1000, CURRENT_TIMESTAMP) "
+                        + "ORDER BY priority DESC, deliver_on, created_on LIMIT ?";
+
+        return query(
+                connection,
+                PEEK_MESSAGES,
+                p ->
+                        p.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(count)
+                                .executeAndFetch(
+                                        rs -> {
+                                            List<Message> results = new ArrayList<>();
+                                            while (rs.next()) {
+                                                Message m = new Message();
+                                                m.setId(rs.getString("message_id"));
+                                                m.setPriority(rs.getInt("priority"));
+                                                m.setPayload(rs.getString("payload"));
+                                                results.add(m);
+                                            }
+                                            return results;
+                                        }));
+    }
+
+    /**
+     * Cross-tenant variant of {@link #peekMessages}: reads eligible messages for {@code queueName}
+     * from every tenant and stamps each {@link Message} with its owning {@code tenantId}.
+     */
+    private List<Message> peekMessagesAcrossTenants(
+            Connection connection, String queueName, int count) {
+        if (count < 1) {
+            return Collections.emptyList();
+        }
+
+        final String PEEK_MESSAGES =
+                "SELECT tenant_id, message_id, priority, payload FROM queue_message "
+                        + "WHERE queue_name = ? AND popped = false AND deliver_on <= TIMESTAMPADD(MICROSECOND, 1000, CURRENT_TIMESTAMP) "
+                        + "ORDER BY priority DESC, deliver_on, created_on LIMIT ?";
 
         return query(
                 connection,
@@ -365,6 +511,7 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
                                             List<Message> results = new ArrayList<>();
                                             while (rs.next()) {
                                                 Message m = new Message();
+                                                m.setTenantId(rs.getString("tenant_id"));
                                                 m.setId(rs.getString("message_id"));
                                                 m.setPriority(rs.getInt("priority"));
                                                 m.setPayload(rs.getString("payload"));
@@ -388,16 +535,57 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
             return messages;
         }
 
+        return popMessages(connection, queueName, messages, TenantContext.getTenantId());
+    }
+
+    private List<Message> popMessagesAcrossTenants(
+            Connection connection, String queueName, int count, int timeout) {
+        long start = System.currentTimeMillis();
+        List<Message> messages = peekMessagesAcrossTenants(connection, queueName, count);
+
+        while (messages.size() < count && ((System.currentTimeMillis() - start) < timeout)) {
+            Uninterruptibles.sleepUninterruptibly(200, TimeUnit.MILLISECONDS);
+            messages = peekMessagesAcrossTenants(connection, queueName, count);
+        }
+
+        if (messages.isEmpty()) {
+            return messages;
+        }
+
         List<Message> poppedMessages = new ArrayList<>();
         for (Message message : messages) {
             final String POP_MESSAGE =
-                    "UPDATE queue_message SET popped = true WHERE queue_name = ? AND message_id = ? AND popped = false";
+                    "UPDATE queue_message SET popped = true WHERE tenant_id = ? AND queue_name = ? AND message_id = ? AND popped = false";
             int result =
                     query(
                             connection,
                             POP_MESSAGE,
                             q ->
-                                    q.addParameter(queueName)
+                                    q.addParameter(message.getTenantId())
+                                            .addParameter(queueName)
+                                            .addParameter(message.getId())
+                                            .executeUpdate());
+
+            if (result == 1) {
+                poppedMessages.add(message);
+            }
+        }
+        return poppedMessages;
+    }
+
+    private List<Message> popMessages(
+            Connection connection, String queueName, List<Message> messages, String tenantId) {
+        List<Message> poppedMessages = new ArrayList<>();
+        for (Message message : messages) {
+            final String POP_MESSAGE =
+                    "UPDATE queue_message SET popped = true WHERE tenant_id = ? AND queue_name = ? AND message_id = ? AND popped = false";
+            int result =
+                    query(
+                            connection,
+                            POP_MESSAGE,
+                            q ->
+                                    q.addParameter(tenantId)
+                                            .addParameter(queueName)
                                             .addParameter(message.getId())
                                             .executeUpdate());
 
@@ -410,19 +598,39 @@ public class MySQLQueueDAO extends MySQLBaseDAO implements QueueDAO {
 
     private void createQueueIfNotExists(Connection connection, String queueName) {
         logger.trace("Creating new queue '{}'", queueName);
-        final String EXISTS_QUEUE = "SELECT EXISTS(SELECT 1 FROM queue WHERE queue_name = ?)";
-        boolean exists = query(connection, EXISTS_QUEUE, q -> q.addParameter(queueName).exists());
+        final String EXISTS_QUEUE =
+                "SELECT EXISTS(SELECT 1 FROM queue WHERE tenant_id = ? AND queue_name = ?)";
+        boolean exists =
+                query(
+                        connection,
+                        EXISTS_QUEUE,
+                        q ->
+                                q.addParameter(TenantContext.getTenantId())
+                                        .addParameter(queueName)
+                                        .exists());
         if (!exists) {
-            final String CREATE_QUEUE = "INSERT IGNORE INTO queue (queue_name) VALUES (?)";
-            execute(connection, CREATE_QUEUE, q -> q.addParameter(queueName).executeUpdate());
+            final String CREATE_QUEUE =
+                    "INSERT IGNORE INTO queue (tenant_id, queue_name) VALUES (?, ?)";
+            execute(
+                    connection,
+                    CREATE_QUEUE,
+                    q ->
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(queueName)
+                                    .executeUpdate());
         }
     }
 
     @Override
     public boolean containsMessage(String queueName, String messageId) {
         final String EXISTS_QUEUE =
-                "SELECT EXISTS(SELECT 1 FROM queue_message WHERE queue_name = ? AND message_id = ? )";
+                "SELECT EXISTS(SELECT 1 FROM queue_message WHERE tenant_id = ? AND queue_name = ? AND message_id = ? )";
         return queryWithTransaction(
-                EXISTS_QUEUE, q -> q.addParameter(queueName).addParameter(messageId).exists());
+                EXISTS_QUEUE,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(queueName)
+                                .addParameter(messageId)
+                                .exists());
     }
 }

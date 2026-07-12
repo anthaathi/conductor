@@ -18,6 +18,7 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.common.metadata.events.EventHandler;
@@ -39,8 +40,8 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
         Preconditions.checkNotNull(eventHandler.getName(), "EventHandler name cannot be null");
 
         final String INSERT_EVENT_HANDLER_QUERY =
-                "INSERT INTO meta_event_handler (name, event, active, json_data) "
-                        + "VALUES (?, ?, ?, ?)";
+                "INSERT INTO meta_event_handler (tenant_id, name, event, active, json_data) "
+                        + "VALUES (?, ?, ?, ?, ?)";
 
         withTransaction(
                 tx -> {
@@ -55,7 +56,8 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
                             tx,
                             INSERT_EVENT_HANDLER_QUERY,
                             q ->
-                                    q.addParameter(eventHandler.getName())
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(eventHandler.getName())
                                             .addParameter(eventHandler.getEvent())
                                             .addParameter(eventHandler.isActive())
                                             .addJsonParameter(eventHandler)
@@ -70,7 +72,8 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
         final String UPDATE_EVENT_HANDLER_QUERY =
                 "UPDATE meta_event_handler SET "
                         + "event = ?, active = ?, json_data = ?, "
-                        + "modified_on = CURRENT_TIMESTAMP WHERE name = ?";
+                        + "modified_on = CURRENT_TIMESTAMP "
+                        + "WHERE tenant_id = ? AND name = ?";
         // @formatter:on
 
         withTransaction(
@@ -88,13 +91,15 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
                                     q.addParameter(eventHandler.getEvent())
                                             .addParameter(eventHandler.isActive())
                                             .addJsonParameter(eventHandler)
+                                            .addParameter(TenantContext.getTenantId())
                                             .addParameter(eventHandler.getName())
                                             .executeUpdate());
                 });
     }
 
     public void removeEventHandler(String name) {
-        final String DELETE_EVENT_HANDLER_QUERY = "DELETE FROM meta_event_handler WHERE name = ?";
+        final String DELETE_EVENT_HANDLER_QUERY =
+                "DELETE FROM meta_event_handler WHERE tenant_id = ? AND name = ?";
 
         withTransaction(
                 tx -> {
@@ -107,16 +112,20 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
                     execute(
                             tx,
                             DELETE_EVENT_HANDLER_QUERY,
-                            q -> q.addParameter(name).executeDelete());
+                            q ->
+                                    q.addParameter(TenantContext.getTenantId())
+                                            .addParameter(name)
+                                            .executeDelete());
                 });
     }
 
     public List<EventHandler> getEventHandlersForEvent(String event, boolean activeOnly) {
         final String READ_ALL_EVENT_HANDLER_BY_EVENT_QUERY =
-                "SELECT json_data FROM meta_event_handler WHERE event = ?";
+                "SELECT json_data FROM meta_event_handler " + "WHERE tenant_id = ? AND event = ?";
         return queryWithTransaction(
                 READ_ALL_EVENT_HANDLER_BY_EVENT_QUERY,
                 q -> {
+                    q.addParameter(TenantContext.getTenantId());
                     q.addParameter(event);
                     return q.executeAndFetch(
                             rs -> {
@@ -134,18 +143,25 @@ public class SqliteEventHandlerMetadataDAO extends SqliteBaseDAO {
     }
 
     public List<EventHandler> getAllEventHandlers() {
-        final String READ_ALL_EVENT_HANDLER_QUERY = "SELECT json_data FROM meta_event_handler";
+        final String READ_ALL_EVENT_HANDLER_QUERY =
+                "SELECT json_data FROM meta_event_handler WHERE tenant_id = ?";
         return queryWithTransaction(
-                READ_ALL_EVENT_HANDLER_QUERY, q -> q.executeAndFetch(EventHandler.class));
+                READ_ALL_EVENT_HANDLER_QUERY,
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .executeAndFetch(EventHandler.class));
     }
 
     private EventHandler getEventHandler(Connection connection, String name) {
         final String READ_ONE_EVENT_HANDLER_QUERY =
-                "SELECT json_data FROM meta_event_handler WHERE name = ?";
+                "SELECT json_data FROM meta_event_handler " + "WHERE tenant_id = ? AND name = ?";
 
         return query(
                 connection,
                 READ_ONE_EVENT_HANDLER_QUERY,
-                q -> q.addParameter(name).executeAndFetchFirst(EventHandler.class));
+                q ->
+                        q.addParameter(TenantContext.getTenantId())
+                                .addParameter(name)
+                                .executeAndFetchFirst(EventHandler.class));
     }
 }
