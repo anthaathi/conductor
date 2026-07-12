@@ -12,6 +12,7 @@
  */
 package com.netflix.conductor.postgres.dao;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +20,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -565,5 +570,58 @@ public class PostgresMetadataDAOTest {
                         assertTrue(
                                 metadataDAO.getAllSchemas(false).stream()
                                         .noneMatch(s -> s.getName().equals(name))));
+    }
+
+    @Test
+    public void testConcurrentSchemaCreateIsAtomic() throws Exception {
+        int writerCount = 16;
+        String schemaName = "schema_concurrent_" + UUID.randomUUID();
+        String tenantId = "schema-concurrency-" + UUID.randomUUID();
+        CountDownLatch ready = new CountDownLatch(writerCount);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(writerCount);
+        List<Future<Throwable>> results = new ArrayList<>();
+
+        try {
+            for (int writer = 0; writer < writerCount; writer++) {
+                results.add(
+                        executor.submit(
+                                () -> {
+                                    TenantContext.setTenantId(tenantId);
+                                    ready.countDown();
+                                    start.await();
+                                    try {
+                                        SchemaDef schema = new SchemaDef();
+                                        schema.setName(schemaName);
+                                        schema.setVersion(1);
+                                        schema.setType(SchemaDef.Type.JSON);
+                                        schema.setData(buildJsonSchemaData());
+                                        metadataDAO.createSchema(schema);
+                                        return null;
+                                    } catch (Throwable failure) {
+                                        return failure;
+                                    } finally {
+                                        TenantContext.unset();
+                                    }
+                                }));
+            }
+
+            ready.await();
+            start.countDown();
+            int successes = 0;
+            for (Future<Throwable> result : results) {
+                Throwable failure = result.get();
+                if (failure == null) {
+                    successes++;
+                } else {
+                    assertTrue(
+                            "Expected ConflictException but got " + failure,
+                            failure instanceof ConflictException);
+                }
+            }
+            assertEquals(1, successes);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

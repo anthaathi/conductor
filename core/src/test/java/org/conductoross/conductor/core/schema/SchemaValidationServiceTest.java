@@ -76,6 +76,31 @@ public class SchemaValidationServiceTest {
     }
 
     @Test
+    public void emptyWorkflowInputPassesWhenSchemaHasNoRequiredProperties() {
+        MetadataDAO metadataDAO = mock(MetadataDAO.class);
+        SchemaValidationService service = serviceWithRegistry(metadataDAO);
+        WorkflowDef workflowDef = new WorkflowDef();
+        workflowDef.setEnforceSchema(true);
+        workflowDef.setInputSchema(
+                SchemaDef.builder()
+                        .name("OptionalInput")
+                        .version(1)
+                        .type(SchemaDef.Type.JSON)
+                        .data(
+                                Map.of(
+                                        "$schema",
+                                        "http://json-schema.org/draft-07/schema#",
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of()))
+                        .build());
+
+        assertThatCode(() -> service.validateWorkflowInput(workflowDef, Map.of()))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     public void invalidWorkflowInputFailsWithDirectionAndNameVersion() {
         MetadataDAO metadataDAO = mock(MetadataDAO.class);
         when(metadataDAO.getSchema("OrderInput", null))

@@ -167,6 +167,55 @@ public class WorkflowExecutorOpsTest {
         verify(executionDAOFacade, never()).createWorkflow(any());
     }
 
+    @Test
+    public void workflowInputSchemaRejectsExplicitEmptyMapBeforePersistence() {
+        WorkflowDef workflowDef = new WorkflowDef();
+        workflowDef.setName("orders");
+        workflowDef.setVersion(1);
+        workflowDef.setEnforceSchema(true);
+        workflowDef.setInputSchema(inlineOrderSchema("OrderInput"));
+
+        StartWorkflowInput input = new StartWorkflowInput();
+        input.setWorkflowDefinition(workflowDef);
+        input.setName("orders");
+        input.setVersion(1);
+        input.setWorkflowId("wf-empty");
+        input.setWorkflowInput(new HashMap<>());
+
+        assertThatThrownBy(() -> executor.startWorkflow(input))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("workflow input")
+                .hasMessageContaining("OrderInput:1");
+
+        verify(executionDAOFacade, never()).createWorkflow(any());
+    }
+
+    @Test
+    public void externalWorkflowInputIsHydratedAndValidatedBeforePersistence() {
+        WorkflowDef workflowDef = new WorkflowDef();
+        workflowDef.setName("orders");
+        workflowDef.setVersion(1);
+        workflowDef.setEnforceSchema(true);
+        workflowDef.setInputSchema(inlineOrderSchema("OrderInput"));
+
+        StartWorkflowInput input = new StartWorkflowInput();
+        input.setWorkflowDefinition(workflowDef);
+        input.setName("orders");
+        input.setVersion(1);
+        input.setWorkflowId("wf-external");
+        input.setExternalInputPayloadStoragePath("external/input.json");
+        when(executionDAOFacade.downloadExternalPayload("external/input.json"))
+                .thenReturn(new HashMap<>());
+
+        assertThatThrownBy(() -> executor.startWorkflow(input))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("workflow input")
+                .hasMessageContaining("OrderInput:1");
+
+        verify(executionDAOFacade).downloadExternalPayload("external/input.json");
+        verify(executionDAOFacade, never()).createWorkflow(any());
+    }
+
     // ------------------------------------------------------------------
     // 2. Task scheduling input: failure before queueing/persistence
     // ------------------------------------------------------------------

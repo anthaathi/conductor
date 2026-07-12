@@ -12,6 +12,7 @@
  */
 package com.netflix.conductor.redis.dao;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +20,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -675,5 +680,53 @@ class RedisMetadataDAOTest {
         assertEquals(1000L, found.get().getCreateTime());
         assertEquals("bob", found.get().getUpdatedBy());
         assertEquals(2000L, found.get().getUpdateTime());
+    }
+
+    @Test
+    void testConcurrentSchemaCreateIsAtomic() throws Exception {
+        int writerCount = 32;
+        String schemaName = "ConcurrentSchema-" + UUID.randomUUID();
+        String tenantId = "schema-concurrency-" + UUID.randomUUID();
+        CountDownLatch ready = new CountDownLatch(writerCount);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(writerCount);
+        List<Future<Throwable>> results = new ArrayList<>();
+
+        try {
+            for (int writer = 0; writer < writerCount; writer++) {
+                results.add(
+                        executor.submit(
+                                () -> {
+                                    TenantContext.setTenantId(tenantId);
+                                    ready.countDown();
+                                    start.await();
+                                    try {
+                                        redisMetadataDAO.createSchema(jsonSchema(schemaName, 1));
+                                        return null;
+                                    } catch (Throwable failure) {
+                                        return failure;
+                                    } finally {
+                                        TenantContext.unset();
+                                    }
+                                }));
+            }
+
+            ready.await();
+            start.countDown();
+            int successes = 0;
+            for (Future<Throwable> result : results) {
+                Throwable failure = result.get();
+                if (failure == null) {
+                    successes++;
+                } else {
+                    assertTrue(
+                            failure instanceof ConflictException,
+                            "Expected ConflictException but got " + failure);
+                }
+            }
+            assertEquals(1, successes);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

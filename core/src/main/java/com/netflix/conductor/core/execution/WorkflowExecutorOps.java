@@ -2600,19 +2600,28 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
         workflow.setVariables(workflowDefinition.getVariables());
 
         Map<String, Object> workflowInput = input.getWorkflowInput();
-        if (workflowInput != null && !workflowInput.isEmpty()) {
-            Map<String, Object> parsedInput =
-                    parametersUtils.getWorkflowInput(workflowDefinition, workflowInput);
-            workflow.setInput(parsedInput);
-            schemaValidationService.validateWorkflowInput(workflowDefinition, parsedInput);
-        } else if (StringUtils.isNotBlank(input.getExternalInputPayloadStoragePath())) {
+        if (StringUtils.isNotBlank(input.getExternalInputPayloadStoragePath())) {
             // External workflow input must be hydrated and validated before the workflow is
             // persisted. Download without persisting so validation can reject bad input upfront.
             Map<String, Object> externalInput =
                     executionDAOFacade.downloadExternalPayload(
                             input.getExternalInputPayloadStoragePath());
-            schemaValidationService.validateWorkflowInput(workflowDefinition, externalInput);
+            Map<String, Object> effectiveInput =
+                    parametersUtils.getWorkflowInput(
+                            workflowDefinition,
+                            externalInput == null ? new HashMap<>() : new HashMap<>(externalInput));
+            schemaValidationService.validateWorkflowInput(workflowDefinition, effectiveInput);
             workflow.setExternalInputPayloadStoragePath(input.getExternalInputPayloadStoragePath());
+        } else {
+            // Empty input is still a payload. Apply workflow templates/defaults first, then
+            // validate the effective value so required JSON Schema properties cannot be bypassed
+            // with {}.
+            Map<String, Object> effectiveInput =
+                    parametersUtils.getWorkflowInput(
+                            workflowDefinition,
+                            workflowInput == null ? new HashMap<>() : new HashMap<>(workflowInput));
+            workflow.setInput(effectiveInput);
+            schemaValidationService.validateWorkflowInput(workflowDefinition, effectiveInput);
         }
         return workflow;
     }

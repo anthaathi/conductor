@@ -13,6 +13,7 @@
 package com.netflix.conductor.postgres.dao;
 
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -30,6 +31,7 @@ import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDefSummary;
 import com.netflix.conductor.core.exception.ConflictException;
+import com.netflix.conductor.core.exception.NonTransientException;
 import com.netflix.conductor.core.exception.NotFoundException;
 import com.netflix.conductor.dao.EventHandlerDAO;
 import com.netflix.conductor.dao.MetadataDAO;
@@ -145,23 +147,40 @@ public class PostgresMetadataDAO extends PostgresBaseDAO implements MetadataDAO,
 
     @Override
     public SchemaDef createSchema(SchemaDef schemaDef) {
-        if (getSchema(schemaDef.getName(), schemaDef.getVersion()).isPresent()) {
-            throw new ConflictException(
-                    "Schema with name %s and version %d already exists",
-                    schemaDef.getName(), schemaDef.getVersion());
-        }
         final String query =
                 "INSERT INTO schema_definitions (tenant_id, name, version, type, json_data) VALUES (?, ?, ?, ?, ?)";
-        executeWithTransaction(
-                query,
-                q ->
-                        q.addParameter(TenantContext.getTenantId())
-                                .addParameter(schemaDef.getName())
-                                .addParameter(schemaDef.getVersion())
-                                .addParameter(schemaDef.getType().name())
-                                .addJsonParameter(schemaDef)
-                                .executeUpdate());
+        try {
+            executeWithTransaction(
+                    query,
+                    q ->
+                            q.addParameter(TenantContext.getTenantId())
+                                    .addParameter(schemaDef.getName())
+                                    .addParameter(schemaDef.getVersion())
+                                    .addParameter(schemaDef.getType().name())
+                                    .addJsonParameter(schemaDef)
+                                    .executeUpdate());
+        } catch (NonTransientException e) {
+            if (hasSqlState(e, "23505", 0)) {
+                throw new ConflictException(
+                        "Schema with name %s and version %d already exists",
+                        schemaDef.getName(), schemaDef.getVersion());
+            }
+            throw e;
+        }
         return schemaDef;
+    }
+
+    private static boolean hasSqlState(Throwable failure, String sqlState, int errorCode) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException) {
+                SQLException sqlException = (SQLException) cause;
+                if (sqlState.equals(sqlException.getSQLState())
+                        && (errorCode == 0 || errorCode == sqlException.getErrorCode())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override

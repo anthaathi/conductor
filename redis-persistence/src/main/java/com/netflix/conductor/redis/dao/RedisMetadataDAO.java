@@ -213,13 +213,12 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     public SchemaDef createSchema(SchemaDef schemaDef) {
         String versionsKey = tenantScopedNsKey(SCHEMA_DEF, schemaDef.getName());
         String version = String.valueOf(schemaDef.getVersion());
-        if (jedisProxy.hexists(versionsKey, version)) {
+        String payload = toJson(schemaDef);
+        if (jedisProxy.hsetnx(versionsKey, version, payload) != 1L) {
             throw new ConflictException(
                     "Schema with name %s and version %d already exists",
                     schemaDef.getName(), schemaDef.getVersion());
         }
-        String payload = toJson(schemaDef);
-        jedisProxy.hset(versionsKey, version, payload);
         jedisProxy.sadd(tenantScopedNsKey(SCHEMA_DEF_NAMES), schemaDef.getName());
         recordRedisDaoRequests("storeSchema");
         recordRedisDaoPayloadSize("storeSchema", payload.length(), schemaDef.getName(), "n/a");
