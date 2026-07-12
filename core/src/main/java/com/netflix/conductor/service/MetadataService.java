@@ -18,6 +18,7 @@ import java.util.Optional;
 
 import org.springframework.validation.annotation.Validated;
 
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.events.EventHandler;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
@@ -60,6 +61,26 @@ public interface MetadataService {
      * @return Task Definition
      */
     TaskDef getTaskDef(@NotEmpty(message = "TaskType cannot be null or empty") String taskType);
+
+    SchemaDef registerSchema(
+            @NotNull(message = "SchemaDef cannot be null") @Valid SchemaDef schemaDef);
+
+    SchemaDef updateSchema(
+            @NotNull(message = "SchemaDef cannot be null") @Valid SchemaDef schemaDef);
+
+    SchemaDef getSchema(
+            @NotEmpty(message = "Schema name cannot be null or empty") String name,
+            Integer version);
+
+    List<SchemaDef> getSchemas(boolean allVersions);
+
+    void unregisterSchema(
+            @NotEmpty(message = "Schema name cannot be null or empty") String name,
+            @NotNull(message = "Version cannot be null") Integer version);
+
+    Optional<SchemaDef> findSchema(
+            @NotEmpty(message = "Schema name cannot be null or empty") String name,
+            @NotNull(message = "Version cannot be null") Integer version);
 
     /**
      * @param def Workflow definition to be updated

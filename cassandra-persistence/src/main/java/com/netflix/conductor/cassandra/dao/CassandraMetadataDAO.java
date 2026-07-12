@@ -12,6 +12,7 @@
  */
 package com.netflix.conductor.cassandra.dao;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -30,9 +31,11 @@ import com.netflix.conductor.annotations.Trace;
 import com.netflix.conductor.annotations.VisibleForTesting;
 import com.netflix.conductor.cassandra.config.CassandraProperties;
 import com.netflix.conductor.cassandra.util.Statements;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.core.exception.ConflictException;
+import com.netflix.conductor.core.exception.NotFoundException;
 import com.netflix.conductor.core.exception.TransientException;
 import com.netflix.conductor.dao.MetadataDAO;
 import com.netflix.conductor.metrics.Monitors;
@@ -44,6 +47,7 @@ import com.datastax.driver.core.Session;
 import com.datastax.driver.core.exceptions.DriverException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import static com.netflix.conductor.cassandra.util.Constants.SCHEMA_DEFINITION_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TASK_DEFINITION_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEFINITION_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.WORKFLOW_DEF_NAME_VERSION_KEY;
@@ -75,6 +79,14 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
     private final PreparedStatement deleteWorkflowDefStatement;
     private final PreparedStatement deleteWorkflowDefIndexStatement;
     private final PreparedStatement deleteTaskDefStatement;
+    private final PreparedStatement insertSchemaDefStatement;
+    private final PreparedStatement insertSchemaDefIndexStatement;
+    private final PreparedStatement selectSchemaDefStatement;
+    private final PreparedStatement selectAllSchemaDefVersionsByNameStatement;
+    private final PreparedStatement selectAllSchemaDefsIndexStatement;
+    private final PreparedStatement updateSchemaDefStatement;
+    private final PreparedStatement deleteSchemaDefStatement;
+    private final PreparedStatement deleteSchemaDefIndexStatement;
 
     public CassandraMetadataDAO(
             Session session,
@@ -125,6 +137,30 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
         this.deleteTaskDefStatement =
                 session.prepare(statements.getDeleteTaskDefStatement())
                         .setConsistencyLevel(properties.getWriteConsistencyLevel());
+        this.insertSchemaDefStatement =
+                session.prepare(statements.getInsertSchemaDefStatement())
+                        .setConsistencyLevel(properties.getWriteConsistencyLevel());
+        this.insertSchemaDefIndexStatement =
+                session.prepare(statements.getInsertSchemaDefIndexStatement())
+                        .setConsistencyLevel(properties.getWriteConsistencyLevel());
+        this.selectSchemaDefStatement =
+                session.prepare(statements.getSelectSchemaDefStatement())
+                        .setConsistencyLevel(properties.getReadConsistencyLevel());
+        this.selectAllSchemaDefVersionsByNameStatement =
+                session.prepare(statements.getSelectAllSchemaDefVersionsByNameStatement())
+                        .setConsistencyLevel(properties.getReadConsistencyLevel());
+        this.selectAllSchemaDefsIndexStatement =
+                session.prepare(statements.getSelectAllSchemaDefsIndexStatement())
+                        .setConsistencyLevel(properties.getReadConsistencyLevel());
+        this.updateSchemaDefStatement =
+                session.prepare(statements.getUpdateSchemaDefStatement())
+                        .setConsistencyLevel(properties.getWriteConsistencyLevel());
+        this.deleteSchemaDefStatement =
+                session.prepare(statements.getDeleteSchemaDefStatement())
+                        .setConsistencyLevel(properties.getWriteConsistencyLevel());
+        this.deleteSchemaDefIndexStatement =
+                session.prepare(statements.getDeleteSchemaDefIndexStatement())
+                        .setConsistencyLevel(properties.getWriteConsistencyLevel());
     }
 
     @Override
@@ -155,6 +191,154 @@ public class CassandraMetadataDAO extends CassandraBaseDAO implements MetadataDA
         } catch (DriverException e) {
             Monitors.error(CLASS_NAME, "removeTaskDef");
             String errorMsg = String.format("Failed to remove task definition: %s", name);
+            LOGGER.error(errorMsg, e);
+            throw new TransientException(errorMsg, e);
+        }
+    }
+
+    @Override
+    public SchemaDef createSchema(SchemaDef schemaDef) {
+        try {
+            recordCassandraDaoRequests("createSchema");
+            String payload = toJson(schemaDef);
+            ResultSet result =
+                    session.execute(
+                            insertSchemaDefStatement.bind(
+                                    getTenantId(),
+                                    schemaDef.getName(),
+                                    schemaDef.getVersion(),
+                                    payload));
+            if (!result.wasApplied()) {
+                throw new ConflictException(
+                        "Schema with name %s and version %d already exists",
+                        schemaDef.getName(), schemaDef.getVersion());
+            }
+            // Upsert the per-tenant index entry so listing stays a single partition lookup.
+            session.execute(
+                    insertSchemaDefIndexStatement.bind(
+                            getTenantId(), schemaDef.getName(), schemaDef.getVersion(), payload));
+            return schemaDef;
+        } catch (DriverException e) {
+            Monitors.error(CLASS_NAME, "createSchema");
+            String errorMsg =
+                    String.format(
+                            "Error creating schema definition: %s/%d",
+                            schemaDef.getName(), schemaDef.getVersion());
+            LOGGER.error(errorMsg, e);
+            throw new TransientException(errorMsg, e);
+        }
+    }
+
+    @Override
+    public SchemaDef updateSchema(SchemaDef schemaDef) {
+        try {
+            recordCassandraDaoRequests("updateSchema");
+            if (getSchema(schemaDef.getName(), schemaDef.getVersion()).isEmpty()) {
+                throw new NotFoundException(
+                        "No such schema found by name: %s, version: %d",
+                        schemaDef.getName(), schemaDef.getVersion());
+            }
+            String payload = toJson(schemaDef);
+            session.execute(
+                    updateSchemaDefStatement.bind(
+                            payload, getTenantId(), schemaDef.getName(), schemaDef.getVersion()));
+            // Keep the index payload in sync with the updated definition.
+            session.execute(
+                    insertSchemaDefIndexStatement.bind(
+                            getTenantId(), schemaDef.getName(), schemaDef.getVersion(), payload));
+            return schemaDef;
+        } catch (DriverException e) {
+            Monitors.error(CLASS_NAME, "updateSchema");
+            String errorMsg =
+                    String.format(
+                            "Error updating schema definition: %s/%d",
+                            schemaDef.getName(), schemaDef.getVersion());
+            LOGGER.error(errorMsg, e);
+            throw new TransientException(errorMsg, e);
+        }
+    }
+
+    @Override
+    public Optional<SchemaDef> getSchema(String name, Integer version) {
+        try {
+            recordCassandraDaoRequests("getSchema");
+            List<Row> rows;
+            if (version == null) {
+                ResultSet resultSet =
+                        session.execute(
+                                selectAllSchemaDefVersionsByNameStatement.bind(
+                                        getTenantId(), name));
+                rows = resultSet.all();
+            } else {
+                ResultSet resultSet =
+                        session.execute(
+                                selectSchemaDefStatement.bind(getTenantId(), name, version));
+                rows = resultSet.all();
+            }
+            return rows.stream()
+                    .map(row -> readValue(row.getString(SCHEMA_DEFINITION_KEY), SchemaDef.class))
+                    .max(Comparator.comparingInt(SchemaDef::getVersion));
+        } catch (DriverException e) {
+            Monitors.error(CLASS_NAME, "getSchema");
+            String errorMsg = String.format("Error fetching schema def: %s/%s", name, version);
+            LOGGER.error(errorMsg, e);
+            throw new TransientException(errorMsg, e);
+        }
+    }
+
+    @Override
+    public List<SchemaDef> getAllSchemas(boolean allVersions) {
+        try {
+            recordCassandraDaoRequests("getAllSchemas");
+            ResultSet resultSet =
+                    session.execute(selectAllSchemaDefsIndexStatement.bind(getTenantId()));
+            List<SchemaDef> schemas =
+                    resultSet.all().stream()
+                            .map(
+                                    row ->
+                                            readValue(
+                                                    row.getString(SCHEMA_DEFINITION_KEY),
+                                                    SchemaDef.class))
+                            .sorted(
+                                    Comparator.comparing(SchemaDef::getName)
+                                            .thenComparingInt(SchemaDef::getVersion))
+                            .collect(Collectors.toCollection(ArrayList::new));
+            if (allVersions) {
+                return schemas;
+            }
+            Map<String, SchemaDef> latest = new HashMap<>();
+            schemas.forEach(
+                    schema ->
+                            latest.merge(
+                                    schema.getName(),
+                                    schema,
+                                    (left, right) ->
+                                            left.getVersion() > right.getVersion() ? left : right));
+            return latest.values().stream()
+                    .sorted(Comparator.comparing(SchemaDef::getName))
+                    .collect(Collectors.toList());
+        } catch (DriverException e) {
+            Monitors.error(CLASS_NAME, "getAllSchemas");
+            String errorMsg = "Error retrieving all schema defs";
+            LOGGER.error(errorMsg, e);
+            throw new TransientException(errorMsg, e);
+        }
+    }
+
+    @Override
+    public void removeSchema(String name, int version) {
+        try {
+            recordCassandraDaoRequests("removeSchema");
+            if (getSchema(name, version).isEmpty()) {
+                throw new NotFoundException(
+                        "No such schema found by name: %s, version: %d", name, version);
+            }
+            session.execute(deleteSchemaDefStatement.bind(getTenantId(), name, version));
+            session.execute(deleteSchemaDefIndexStatement.bind(getTenantId(), name, version));
+        } catch (DriverException e) {
+            Monitors.error(CLASS_NAME, "removeSchema");
+            String errorMsg =
+                    String.format("Failed to remove schema definition: %s/%d", name, version);
             LOGGER.error(errorMsg, e);
             throw new TransientException(errorMsg, e);
         }

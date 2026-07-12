@@ -31,6 +31,7 @@ import org.springframework.cache.annotation.Cacheable;
 import com.netflix.conductor.annotations.Trace;
 import com.netflix.conductor.cassandra.config.CassandraProperties;
 import com.netflix.conductor.cassandra.dao.CassandraMetadataDAO;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.dao.MetadataDAO;
@@ -147,6 +148,31 @@ public class CacheableMetadataDAO implements MetadataDAO {
                     "T(com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO).taskDefCacheKey(#name)")
     public void removeTaskDef(String name) {
         cassandraMetadataDAO.removeTaskDef(name);
+    }
+
+    @Override
+    public SchemaDef createSchema(SchemaDef schemaDef) {
+        return cassandraMetadataDAO.createSchema(schemaDef);
+    }
+
+    @Override
+    public SchemaDef updateSchema(SchemaDef schemaDef) {
+        return cassandraMetadataDAO.updateSchema(schemaDef);
+    }
+
+    @Override
+    public Optional<SchemaDef> getSchema(String name, Integer version) {
+        return cassandraMetadataDAO.getSchema(name, version);
+    }
+
+    @Override
+    public List<SchemaDef> getAllSchemas(boolean allVersions) {
+        return cassandraMetadataDAO.getAllSchemas(allVersions);
+    }
+
+    @Override
+    public void removeSchema(String name, int version) {
+        cassandraMetadataDAO.removeSchema(name, version);
     }
 
     @Override

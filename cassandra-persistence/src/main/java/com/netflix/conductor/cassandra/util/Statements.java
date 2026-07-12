@@ -23,9 +23,14 @@ import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_NAME_
 import static com.netflix.conductor.cassandra.util.Constants.HANDLERS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.MESSAGE_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.PAYLOAD_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.SCHEMA_DEFINITION_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.SCHEMA_NAME_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.SCHEMA_VERSION_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.SHARD_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_EXECUTIONS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_HANDLERS;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_SCHEMA_DEFS;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_SCHEMA_DEFS_INDEX;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_DEFS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_DEF_LIMIT;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_LOOKUP;
@@ -86,6 +91,21 @@ import static com.datastax.driver.core.querybuilder.QueryBuilder.set;
  *       workflow_def_version_index='workflow_def_version_index' AND workflow_def_name_version=?;
  *   <li>DELETE FROM conductor.task_definitions WHERE tenant_id=? AND task_defs='task_defs' AND
  *       task_def_name=?;
+ *   <li>INSERT INTO conductor.schema_definitions (tenant_id,schema_name,schema_version,
+ *       schema_definition) VALUES (?,?,?,?) IF NOT EXISTS;
+ *   <li>INSERT INTO conductor.schema_definitions_index (tenant_id,schema_name,schema_version,
+ *       schema_definition) VALUES (?,?,?,?);
+ *   <li>SELECT schema_definition FROM conductor.schema_definitions WHERE tenant_id=? AND
+ *       schema_name=? AND schema_version=?;
+ *   <li>SELECT schema_definition FROM conductor.schema_definitions WHERE tenant_id=? AND
+ *       schema_name=?;
+ *   <li>SELECT schema_definition FROM conductor.schema_definitions_index WHERE tenant_id=?;
+ *   <li>UPDATE conductor.schema_definitions SET schema_definition=? WHERE tenant_id=? AND
+ *       schema_name=? AND schema_version=?;
+ *   <li>DELETE FROM conductor.schema_definitions WHERE tenant_id=? AND schema_name=? AND
+ *       schema_version=?;
+ *   <li>DELETE FROM conductor.schema_definitions_index WHERE tenant_id=? AND schema_name=? AND
+ *       schema_version=?;
  * </ul>
  *
  * <em>ExecutionDAO</em>
@@ -318,6 +338,119 @@ public class Statements {
                 .where(eq(TENANT_ID_KEY, bindMarker()))
                 .and(eq(TASK_DEFS_KEY, TASK_DEFS_KEY))
                 .and(eq(TASK_DEF_NAME_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    // SchemaDef
+    // Insert Statements
+
+    /**
+     * @return cql query statement to insert a new schema definition into the "schema_definitions"
+     *     table, failing the LWT if the exact name/version already exists
+     */
+    public String getInsertSchemaDefStatement() {
+        return QueryBuilder.insertInto(keyspace, TABLE_SCHEMA_DEFS)
+                .value(TENANT_ID_KEY, bindMarker())
+                .value(SCHEMA_NAME_KEY, bindMarker())
+                .value(SCHEMA_VERSION_KEY, bindMarker())
+                .value(SCHEMA_DEFINITION_KEY, bindMarker())
+                .ifNotExists()
+                .getQueryString();
+    }
+
+    /**
+     * @return cql query statement to upsert a schema definition name/version index entry into the
+     *     "schema_definitions_index" table. The index holds the serialized payload so that all
+     *     schemas for a tenant are listed by a single partition-key lookup.
+     */
+    public String getInsertSchemaDefIndexStatement() {
+        return QueryBuilder.insertInto(keyspace, TABLE_SCHEMA_DEFS_INDEX)
+                .value(TENANT_ID_KEY, bindMarker())
+                .value(SCHEMA_NAME_KEY, bindMarker())
+                .value(SCHEMA_VERSION_KEY, bindMarker())
+                .value(SCHEMA_DEFINITION_KEY, bindMarker())
+                .getQueryString();
+    }
+
+    // Select Statements
+
+    /**
+     * @return cql query statement to fetch the exact version of a schema definition by name and
+     *     version from the "schema_definitions" table
+     */
+    public String getSelectSchemaDefStatement() {
+        return QueryBuilder.select(SCHEMA_DEFINITION_KEY)
+                .from(keyspace, TABLE_SCHEMA_DEFS)
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(SCHEMA_NAME_KEY, bindMarker()))
+                .and(eq(SCHEMA_VERSION_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    /**
+     * @return cql query statement to retrieve every version of a schema definition by name from the
+     *     "schema_definitions" table (used to compute the latest version)
+     */
+    public String getSelectAllSchemaDefVersionsByNameStatement() {
+        return QueryBuilder.select(SCHEMA_DEFINITION_KEY)
+                .from(keyspace, TABLE_SCHEMA_DEFS)
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(SCHEMA_NAME_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    /**
+     * @return cql query statement to fetch all schema definitions for a tenant from the
+     *     "schema_definitions_index" table (single partition-key lookup, ordered by name then
+     *     version via clustering columns)
+     */
+    public String getSelectAllSchemaDefsIndexStatement() {
+        return QueryBuilder.select(SCHEMA_DEFINITION_KEY)
+                .from(keyspace, TABLE_SCHEMA_DEFS_INDEX)
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    // Update Statement
+
+    /**
+     * @return cql query statement to update the payload of an exact schema definition version in
+     *     the "schema_definitions" table
+     */
+    public String getUpdateSchemaDefStatement() {
+        return QueryBuilder.update(keyspace, TABLE_SCHEMA_DEFS)
+                .with(set(SCHEMA_DEFINITION_KEY, bindMarker()))
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(SCHEMA_NAME_KEY, bindMarker()))
+                .and(eq(SCHEMA_VERSION_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    // Delete Statements
+
+    /**
+     * @return cql query statement to delete an exact schema definition version by name and version
+     *     from the "schema_definitions" table
+     */
+    public String getDeleteSchemaDefStatement() {
+        return QueryBuilder.delete()
+                .from(keyspace, TABLE_SCHEMA_DEFS)
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(SCHEMA_NAME_KEY, bindMarker()))
+                .and(eq(SCHEMA_VERSION_KEY, bindMarker()))
+                .getQueryString();
+    }
+
+    /**
+     * @return cql query statement to delete an exact schema definition version from the
+     *     "schema_definitions_index" table
+     */
+    public String getDeleteSchemaDefIndexStatement() {
+        return QueryBuilder.delete()
+                .from(keyspace, TABLE_SCHEMA_DEFS_INDEX)
+                .where(eq(TENANT_ID_KEY, bindMarker()))
+                .and(eq(SCHEMA_NAME_KEY, bindMarker()))
+                .and(eq(SCHEMA_VERSION_KEY, bindMarker()))
                 .getQueryString();
     }
 

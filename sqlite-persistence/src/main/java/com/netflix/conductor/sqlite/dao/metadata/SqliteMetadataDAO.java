@@ -15,6 +15,7 @@ package com.netflix.conductor.sqlite.dao.metadata;
 import java.util.List;
 import java.util.Optional;
 
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.events.EventHandler;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
@@ -29,6 +30,7 @@ public class SqliteMetadataDAO implements MetadataDAO, EventHandlerDAO {
     private final SqliteTaskMetadataDAO taskMetadataDAO;
     private final SqliteWorkflowMetadataDAO workflowMetadataDAO;
     private final SqliteEventHandlerMetadataDAO eventHandlerMetadataDAO;
+    private final SqliteSchemaMetadataDAO schemaMetadataDAO;
 
     @Override
     public TaskDef createTaskDef(TaskDef taskDef) {
@@ -53,6 +55,31 @@ public class SqliteMetadataDAO implements MetadataDAO, EventHandlerDAO {
     @Override
     public void removeTaskDef(String name) {
         taskMetadataDAO.removeTaskDef(name);
+    }
+
+    @Override
+    public SchemaDef createSchema(SchemaDef schemaDef) {
+        return schemaMetadataDAO.createSchema(schemaDef);
+    }
+
+    @Override
+    public SchemaDef updateSchema(SchemaDef schemaDef) {
+        return schemaMetadataDAO.updateSchema(schemaDef);
+    }
+
+    @Override
+    public Optional<SchemaDef> getSchema(String name, Integer version) {
+        return schemaMetadataDAO.getSchema(name, version);
+    }
+
+    @Override
+    public List<SchemaDef> getAllSchemas(boolean allVersions) {
+        return schemaMetadataDAO.getAllSchemas(allVersions);
+    }
+
+    @Override
+    public void removeSchema(String name, int version) {
+        schemaMetadataDAO.removeSchema(name, version);
     }
 
     @Override

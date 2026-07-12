@@ -201,7 +201,11 @@ public class TestWorkflowExecutor {
                         taskMappers,
                         new HashMap<>(),
                         Duration.ofMinutes(60));
-        MetadataMapperService metadataMapperService = new MetadataMapperService(metadataDAO);
+        MetadataMapperService metadataMapperService =
+                new MetadataMapperService(
+                        metadataDAO,
+                        new org.conductoross.conductor.core.schema.SchemaReferenceResolver(
+                                metadataDAO));
 
         ConductorProperties properties = mock(ConductorProperties.class);
         when(properties.getActiveWorkerLastPollTimeout()).thenReturn(Duration.ofSeconds(100));
@@ -224,7 +228,8 @@ public class TestWorkflowExecutor {
                         systemTaskRegistry,
                         parametersUtils,
                         idGenerator,
-                        Optional.empty());
+                        Optional.empty(),
+                        mock(org.conductoross.conductor.core.schema.SchemaValidationService.class));
     }
 
     @Test

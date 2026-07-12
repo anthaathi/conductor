@@ -18,12 +18,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
 
+import org.conductoross.conductor.common.JsonSchemaValidator;
 import org.conductoross.conductor.core.listener.MetadataChangeListener;
+import org.conductoross.conductor.core.schema.SchemaReferenceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.netflix.conductor.common.constraints.OwnerEmailMandatoryConstraint;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.events.EventHandler;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
@@ -36,21 +39,33 @@ import com.netflix.conductor.dao.EventHandlerDAO;
 import com.netflix.conductor.dao.MetadataDAO;
 import com.netflix.conductor.validations.ValidationContext;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 @Service
 public class MetadataServiceImpl implements MetadataService {
     private static final Logger LOGGER = LoggerFactory.getLogger(MetadataServiceImpl.class);
     private final MetadataDAO metadataDAO;
     private final EventHandlerDAO eventHandlerDAO;
     private final MetadataChangeListener metadataChangeListener;
+    private final ObjectMapper objectMapper;
+    private final JsonSchemaValidator jsonSchemaValidator;
+    private final SchemaReferenceResolver schemaReferenceResolver;
 
     public MetadataServiceImpl(
             MetadataDAO metadataDAO,
             EventHandlerDAO eventHandlerDAO,
             MetadataChangeListener metadataChangeListener,
-            ConductorProperties properties) {
+            ConductorProperties properties,
+            ObjectMapper objectMapper,
+            JsonSchemaValidator jsonSchemaValidator,
+            SchemaReferenceResolver schemaReferenceResolver) {
         this.metadataDAO = metadataDAO;
         this.eventHandlerDAO = eventHandlerDAO;
         this.metadataChangeListener = metadataChangeListener;
+        this.objectMapper = objectMapper;
+        this.jsonSchemaValidator = jsonSchemaValidator;
+        this.schemaReferenceResolver = schemaReferenceResolver;
 
         ValidationContext.initialize(metadataDAO);
         OwnerEmailMandatoryConstraint.WorkflowTaskValidValidator.setOwnerEmailMandatory(
@@ -62,6 +77,7 @@ public class MetadataServiceImpl implements MetadataService {
      */
     public void registerTaskDef(List<TaskDef> taskDefinitions) {
         for (TaskDef taskDefinition : taskDefinitions) {
+            schemaReferenceResolver.resolveTaskSchemas(taskDefinition);
             taskDefinition.setCreatedBy(WorkflowContext.get().getClientApp());
             taskDefinition.setCreateTime(System.currentTimeMillis());
             taskDefinition.setUpdatedBy(null);
@@ -81,6 +97,7 @@ public class MetadataServiceImpl implements MetadataService {
      * @param taskDefinition Task Definition to be updated
      */
     public void updateTaskDef(TaskDef taskDefinition) {
+        schemaReferenceResolver.resolveTaskSchemas(taskDefinition);
         TaskDef existing = metadataDAO.getTaskDef(taskDefinition.getName());
         if (existing == null) {
             throw new NotFoundException("No such task by name %s", taskDefinition.getName());
@@ -120,10 +137,101 @@ public class MetadataServiceImpl implements MetadataService {
         return taskDef;
     }
 
+    @Override
+    public SchemaDef registerSchema(SchemaDef schemaDef) {
+        validateSchema(schemaDef);
+        schemaDef.setCreatedBy(WorkflowContext.get().getClientApp());
+        schemaDef.setCreateTime(System.currentTimeMillis());
+        schemaDef.setUpdatedBy(null);
+        schemaDef.setUpdateTime(null);
+        return metadataDAO.createSchema(schemaDef);
+    }
+
+    @Override
+    public SchemaDef updateSchema(SchemaDef schemaDef) {
+        validateSchema(schemaDef);
+        SchemaDef existing =
+                metadataDAO
+                        .getSchema(schemaDef.getName(), schemaDef.getVersion())
+                        .orElseThrow(
+                                () ->
+                                        new NotFoundException(
+                                                "No such schema found by name: %s, version: %d",
+                                                schemaDef.getName(), schemaDef.getVersion()));
+        schemaDef.setCreatedBy(existing.getCreatedBy());
+        schemaDef.setCreateTime(existing.getCreateTime());
+        schemaDef.setUpdatedBy(WorkflowContext.get().getClientApp());
+        schemaDef.setUpdateTime(System.currentTimeMillis());
+        return metadataDAO.updateSchema(schemaDef);
+    }
+
+    @Override
+    public SchemaDef getSchema(String name, Integer version) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Schema name cannot be null or empty");
+        }
+        return metadataDAO
+                .getSchema(name, version)
+                .orElseThrow(
+                        () ->
+                                new NotFoundException(
+                                        "No such schema found by name: %s, version: %s",
+                                        name, version));
+    }
+
+    @Override
+    public List<SchemaDef> getSchemas(boolean allVersions) {
+        return metadataDAO.getAllSchemas(allVersions);
+    }
+
+    @Override
+    public void unregisterSchema(String name, Integer version) {
+        metadataDAO
+                .getSchema(name, version)
+                .orElseThrow(
+                        () ->
+                                new NotFoundException(
+                                        "No such schema found by name: %s, version: %s",
+                                        name, version));
+        metadataDAO.removeSchema(name, version);
+    }
+
+    @Override
+    public Optional<SchemaDef> findSchema(String name, Integer version) {
+        return metadataDAO.getSchema(name, version);
+    }
+
+    private void validateSchema(SchemaDef schemaDef) {
+        if (schemaDef.getVersion() == 0) {
+            schemaDef.setVersion(1);
+        }
+        if (schemaDef.getName() == null || schemaDef.getName().isBlank()) {
+            throw new IllegalArgumentException("Schema name cannot be null or empty");
+        }
+        if (schemaDef.getType() == null) {
+            throw new IllegalArgumentException("Schema type cannot be null");
+        }
+        if (schemaDef.getType() == SchemaDef.Type.JSON) {
+            if (schemaDef.getData() == null) {
+                throw new IllegalArgumentException("Invalid JSON schema");
+            }
+            try {
+                jsonSchemaValidator.getJsonSchema(
+                        objectMapper.writeValueAsString(schemaDef.getData()));
+            } catch (JsonProcessingException | RuntimeException e) {
+                throw new IllegalArgumentException("Invalid JSON schema", e);
+            }
+        } else if (schemaDef.getExternalRef() == null || schemaDef.getExternalRef().isBlank()) {
+            throw new IllegalArgumentException(
+                    "External reference is required for AVRO and PROTOBUF schemas");
+        }
+    }
+
     /**
      * @param workflowDef Workflow definition to be updated
      */
     public void updateWorkflowDef(WorkflowDef workflowDef) {
+        schemaReferenceResolver.resolveWorkflowSchemas(workflowDef);
         workflowDef.setUpdateTime(System.currentTimeMillis());
         metadataDAO.updateWorkflowDef(workflowDef);
         metadataChangeListener.onWorkflowDefUpdated(workflowDef);
@@ -178,6 +286,7 @@ public class MetadataServiceImpl implements MetadataService {
     }
 
     public void registerWorkflowDef(WorkflowDef workflowDef) {
+        schemaReferenceResolver.resolveWorkflowSchemas(workflowDef);
         workflowDef.setCreateTime(System.currentTimeMillis());
         metadataDAO.createWorkflowDef(workflowDef);
         metadataChangeListener.onWorkflowDefRegistered(workflowDef);

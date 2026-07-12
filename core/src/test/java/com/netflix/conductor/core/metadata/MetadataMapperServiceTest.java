@@ -66,7 +66,10 @@ public class MetadataMapperServiceTest {
 
         @Bean
         public MetadataMapperService metadataMapperService(MetadataDAO metadataDAO) {
-            return new MetadataMapperService(metadataDAO);
+            return new MetadataMapperService(
+                    metadataDAO,
+                    new org.conductoross.conductor.core.schema.SchemaReferenceResolver(
+                            metadataDAO));
         }
     }
 

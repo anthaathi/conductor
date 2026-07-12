@@ -13,6 +13,7 @@
 package com.netflix.conductor.redis.dao;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +32,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import com.netflix.conductor.common.config.ObjectMapperProvider;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef.RetryLogic;
 import com.netflix.conductor.common.metadata.tasks.TaskDef.TimeoutPolicy;
@@ -416,5 +419,261 @@ class RedisMetadataDAOTest {
         assertEquals(2, latestByName.size());
         assertEquals(3, latestByName.get("wfA").getVersion());
         assertEquals(1, latestByName.get("wfB").getVersion());
+    }
+
+    // ------------------------------------------------------------------
+    // Schema CRUD tests
+    // ------------------------------------------------------------------
+
+    private SchemaDef jsonSchema(String name, int version) {
+        return SchemaDef.builder()
+                .name(name)
+                .version(version)
+                .type(SchemaDef.Type.JSON)
+                .data(Map.of("type", "object", "version", version))
+                .build();
+    }
+
+    @Test
+    void testCreateAndGetSchema() {
+        SchemaDef schema = jsonSchema("OrderInput", 1);
+        redisMetadataDAO.createSchema(schema);
+
+        Optional<SchemaDef> found = redisMetadataDAO.getSchema("OrderInput", 1);
+        assertTrue(found.isPresent());
+        assertEquals("OrderInput", found.get().getName());
+        assertEquals(1, found.get().getVersion());
+        assertEquals(SchemaDef.Type.JSON, found.get().getType());
+        assertNotNull(found.get().getData());
+        assertEquals("object", found.get().getData().get("type"));
+    }
+
+    @Test
+    void testCreateSchemaDuplicateConflict() {
+        SchemaDef schema = jsonSchema("OrderInput", 1);
+        redisMetadataDAO.createSchema(schema);
+        assertThrows(ConflictException.class, () -> redisMetadataDAO.createSchema(schema));
+    }
+
+    @Test
+    void testUpdateSchema() {
+        SchemaDef schema = jsonSchema("OrderInput", 1);
+        redisMetadataDAO.createSchema(schema);
+
+        schema.setData(
+                Map.of(
+                        "type",
+                        "object",
+                        "properties",
+                        Map.of("orderId", Map.of("type", "string"))));
+        redisMetadataDAO.updateSchema(schema);
+
+        Optional<SchemaDef> found = redisMetadataDAO.getSchema("OrderInput", 1);
+        assertTrue(found.isPresent());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> props = (Map<String, Object>) found.get().getData().get("properties");
+        assertNotNull(props);
+        assertNotNull(props.get("orderId"));
+    }
+
+    @Test
+    void testUpdateSchemaNotFound() {
+        SchemaDef schema = jsonSchema("NonExistent", 1);
+        assertThrows(NotFoundException.class, () -> redisMetadataDAO.updateSchema(schema));
+    }
+
+    @Test
+    void testGetLatestSchema() {
+        redisMetadataDAO.createSchema(jsonSchema("OrderInput", 1));
+        redisMetadataDAO.createSchema(jsonSchema("OrderInput", 2));
+
+        Optional<SchemaDef> latest = redisMetadataDAO.getSchema("OrderInput", null);
+        assertTrue(latest.isPresent());
+        assertEquals(2, latest.get().getVersion());
+    }
+
+    @Test
+    void testGetLatestSchemaNumericMax() {
+        // Versions 1..10 — verify numeric (not lexicographic) max so 10 > 9
+        for (int i = 1; i <= 10; i++) {
+            redisMetadataDAO.createSchema(jsonSchema("NumericMax", i));
+        }
+        Optional<SchemaDef> latest = redisMetadataDAO.getSchema("NumericMax", null);
+        assertTrue(latest.isPresent());
+        assertEquals(10, latest.get().getVersion());
+    }
+
+    @Test
+    void testGetSchemaNotFound() {
+        assertFalse(redisMetadataDAO.getSchema("NonExistent", 1).isPresent());
+        assertFalse(redisMetadataDAO.getSchema("NonExistent", null).isPresent());
+    }
+
+    @Test
+    void testGetAllSchemasLatestOnly() {
+        redisMetadataDAO.createSchema(jsonSchema("SchemaA", 1));
+        redisMetadataDAO.createSchema(jsonSchema("SchemaA", 2));
+        redisMetadataDAO.createSchema(jsonSchema("SchemaB", 1));
+
+        List<SchemaDef> latest = redisMetadataDAO.getAllSchemas(false);
+        assertEquals(2, latest.size());
+        assertEquals("SchemaA", latest.get(0).getName());
+        assertEquals(2, latest.get(0).getVersion());
+        assertEquals("SchemaB", latest.get(1).getName());
+        assertEquals(1, latest.get(1).getVersion());
+    }
+
+    @Test
+    void testGetAllSchemasAllVersions() {
+        redisMetadataDAO.createSchema(jsonSchema("SchemaA", 1));
+        redisMetadataDAO.createSchema(jsonSchema("SchemaA", 2));
+        redisMetadataDAO.createSchema(jsonSchema("SchemaB", 1));
+
+        List<SchemaDef> all = redisMetadataDAO.getAllSchemas(true);
+        assertEquals(3, all.size());
+        assertEquals("SchemaA", all.get(0).getName());
+        assertEquals(1, all.get(0).getVersion());
+        assertEquals("SchemaA", all.get(1).getName());
+        assertEquals(2, all.get(1).getVersion());
+        assertEquals("SchemaB", all.get(2).getName());
+        assertEquals(1, all.get(2).getVersion());
+    }
+
+    @Test
+    void testRemoveSchemaExactVersion() {
+        redisMetadataDAO.createSchema(jsonSchema("RemoveTest", 1));
+        redisMetadataDAO.createSchema(jsonSchema("RemoveTest", 2));
+
+        redisMetadataDAO.removeSchema("RemoveTest", 1);
+        assertFalse(redisMetadataDAO.getSchema("RemoveTest", 1).isPresent());
+        assertTrue(redisMetadataDAO.getSchema("RemoveTest", 2).isPresent());
+        // Latest should still resolve to v2
+        Optional<SchemaDef> latest = redisMetadataDAO.getSchema("RemoveTest", null);
+        assertTrue(latest.isPresent());
+        assertEquals(2, latest.get().getVersion());
+    }
+
+    @Test
+    void testRemoveSchemaNotFound() {
+        assertThrows(
+                NotFoundException.class, () -> redisMetadataDAO.removeSchema("NonExistent", 1));
+    }
+
+    @Test
+    void testRemoveLastVersionCleansNameSet() {
+        redisMetadataDAO.createSchema(jsonSchema("Lonely", 1));
+
+        redisMetadataDAO.removeSchema("Lonely", 1);
+        assertFalse(redisMetadataDAO.getSchema("Lonely", null).isPresent());
+        // Name set cleaned up — getAllSchemas should not include it
+        assertEquals(0, redisMetadataDAO.getAllSchemas(true).size());
+        // Re-creating should succeed (no orphaned name in set causing stale data)
+        redisMetadataDAO.createSchema(jsonSchema("Lonely", 1));
+        assertTrue(redisMetadataDAO.getSchema("Lonely", 1).isPresent());
+    }
+
+    @Test
+    void testNestedDataPreserved() {
+        Map<String, Object> nested = new HashMap<>();
+        nested.put("$schema", "http://json-schema.org/draft-07/schema#");
+        nested.put("type", "object");
+        nested.put(
+                "properties",
+                Map.of(
+                        "orderId", Map.of("type", "string", "minLength", 1),
+                        "items", Map.of("type", "array", "items", Map.of("type", "string"))));
+        nested.put("required", List.of("orderId"));
+        nested.put("additionalProperties", false);
+
+        SchemaDef schema =
+                SchemaDef.builder()
+                        .name("NestedData")
+                        .version(1)
+                        .type(SchemaDef.Type.JSON)
+                        .data(nested)
+                        .build();
+
+        redisMetadataDAO.createSchema(schema);
+
+        Optional<SchemaDef> found = redisMetadataDAO.getSchema("NestedData", 1);
+        assertTrue(found.isPresent());
+        assertEquals(nested, found.get().getData());
+    }
+
+    @Test
+    void testExternalRefSchemaPreserved() {
+        SchemaDef schema =
+                SchemaDef.builder()
+                        .name("AvroRef")
+                        .version(1)
+                        .type(SchemaDef.Type.AVRO)
+                        .externalRef("confluent://subjects/avro-ref")
+                        .build();
+
+        redisMetadataDAO.createSchema(schema);
+
+        Optional<SchemaDef> found = redisMetadataDAO.getSchema("AvroRef", 1);
+        assertTrue(found.isPresent());
+        assertEquals(SchemaDef.Type.AVRO, found.get().getType());
+        assertEquals("confluent://subjects/avro-ref", found.get().getExternalRef());
+    }
+
+    @Test
+    void testSchemaTenantIsolation() {
+        SchemaDef schema = jsonSchema("TenantSchema", 1);
+
+        // Same name+version under two different tenants must not conflict
+        TenantContext.runWithTenant("tenant1", () -> redisMetadataDAO.createSchema(schema));
+        TenantContext.runWithTenant("tenant2", () -> redisMetadataDAO.createSchema(schema));
+
+        // Each tenant sees only its own schema
+        Optional<SchemaDef> t1 =
+                TenantContext.callWithTenant(
+                        "tenant1", () -> redisMetadataDAO.getSchema("TenantSchema", 1));
+        Optional<SchemaDef> t2 =
+                TenantContext.callWithTenant(
+                        "tenant2", () -> redisMetadataDAO.getSchema("TenantSchema", 1));
+        assertTrue(t1.isPresent());
+        assertTrue(t2.isPresent());
+
+        // Default tenant must not see schemas created under explicit tenants
+        assertFalse(redisMetadataDAO.getSchema("TenantSchema", 1).isPresent());
+        assertEquals(0, redisMetadataDAO.getAllSchemas(true).size());
+
+        // Tenant list shows only its own schema
+        List<SchemaDef> t1List =
+                TenantContext.callWithTenant("tenant1", () -> redisMetadataDAO.getAllSchemas(true));
+        assertEquals(1, t1List.size());
+        assertEquals("TenantSchema", t1List.get(0).getName());
+
+        // Deleting in tenant1 must not affect tenant2
+        TenantContext.runWithTenant(
+                "tenant1", () -> redisMetadataDAO.removeSchema("TenantSchema", 1));
+        assertFalse(
+                TenantContext.callWithTenant(
+                                "tenant1", () -> redisMetadataDAO.getSchema("TenantSchema", 1))
+                        .isPresent());
+        assertTrue(
+                TenantContext.callWithTenant(
+                                "tenant2", () -> redisMetadataDAO.getSchema("TenantSchema", 1))
+                        .isPresent());
+    }
+
+    @Test
+    void testSchemaAuditFieldsPreserved() {
+        SchemaDef schema = jsonSchema("AuditTest", 1);
+        schema.setCreatedBy("alice");
+        schema.setCreateTime(1000L);
+        schema.setUpdatedBy("bob");
+        schema.setUpdateTime(2000L);
+
+        redisMetadataDAO.createSchema(schema);
+
+        Optional<SchemaDef> found = redisMetadataDAO.getSchema("AuditTest", 1);
+        assertTrue(found.isPresent());
+        assertEquals("alice", found.get().getCreatedBy());
+        assertEquals(1000L, found.get().getCreateTime());
+        assertEquals("bob", found.get().getUpdatedBy());
+        assertEquals(2000L, found.get().getUpdateTime());
     }
 }

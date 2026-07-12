@@ -12,12 +12,20 @@
  */
 package com.netflix.conductor.sqlite.dao;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import javax.sql.DataSource;
+
 import org.apache.commons.lang3.builder.EqualsBuilder;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.flywaydb.core.Flyway;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -30,10 +38,13 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import com.netflix.conductor.common.config.TestObjectMapperConfiguration;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.events.EventHandler;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
+import com.netflix.conductor.core.exception.ConflictException;
 import com.netflix.conductor.core.exception.NonTransientException;
+import com.netflix.conductor.core.exception.NotFoundException;
 import com.netflix.conductor.sqlite.config.SqliteConfiguration;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteMetadataDAO;
 
@@ -56,9 +67,42 @@ public class SqliteMetadataDAOTest {
 
     @Autowired private Flyway flyway;
 
+    @Autowired private DataSource dataSource;
+
     @Before
     public void before() {
         flyway.migrate();
+        clearTestData();
+    }
+
+    private void clearTestData() {
+        try (Connection conn = dataSource.getConnection();
+                Statement stmt = conn.createStatement()) {
+            // Disable FK enforcement for the cleanup connection so that cross-table
+            // DELETEs do not raise constraint violations regardless of table order.
+            stmt.execute("PRAGMA foreign_keys=OFF");
+            List<String> tables = new ArrayList<>();
+            try (ResultSet rs =
+                    stmt.executeQuery(
+                            "SELECT name FROM sqlite_master WHERE type='table' "
+                                    + "AND name NOT LIKE 'sqlite_%' "
+                                    + "AND name NOT LIKE 'flyway_%'")) {
+                while (rs.next()) {
+                    tables.add(rs.getString(1));
+                }
+            }
+            for (String table : tables) {
+                stmt.execute("DELETE FROM " + table);
+            }
+            stmt.execute("PRAGMA foreign_keys=ON");
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to clear test data", e);
+        }
+    }
+
+    @After
+    public void after() {
+        TenantContext.unset();
     }
 
     @Test
@@ -280,6 +324,10 @@ public class SqliteMetadataDAOTest {
     @Test
     public void testGetAllWorkflowDefsLatestVersions() {
         WorkflowDef def = new WorkflowDef();
+        def.setName("test0");
+        def.setVersion(1);
+        metadataDAO.createWorkflowDef(def);
+
         def.setName("test1");
         def.setVersion(1);
         def.setDescription("description");
@@ -314,5 +362,251 @@ public class SqliteMetadataDAOTest {
         assertEquals(1, allMap.get("test1").getVersion());
         assertEquals(2, allMap.get("test2").getVersion());
         assertEquals(3, allMap.get("test3").getVersion());
+        assertEquals(1, allMap.get("test0").getVersion());
+    }
+
+    // ------------------------------------------------------------------------
+    // Schema registry DAO tests
+    // ------------------------------------------------------------------------
+
+    private SchemaDef buildSchema(String name, int version, Map<String, Object> data) {
+        SchemaDef schema =
+                SchemaDef.builder()
+                        .name(name)
+                        .version(version)
+                        .type(SchemaDef.Type.JSON)
+                        .data(data)
+                        .build();
+        schema.setCreatedBy("unit_test");
+        schema.setCreateTime(System.currentTimeMillis());
+        return schema;
+    }
+
+    private Map<String, Object> nestedData(String schemaType, boolean additionalProps) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("$schema", "http://json-schema.org/draft-07/schema#");
+        data.put("type", schemaType);
+        Map<String, Object> orderIdProp = new LinkedHashMap<>();
+        orderIdProp.put("type", "string");
+        Map<String, Object> itemsProp = new LinkedHashMap<>();
+        itemsProp.put("type", "array");
+        Map<String, Object> itemElement = new LinkedHashMap<>();
+        itemElement.put("type", "object");
+        Map<String, Object> itemProps = new LinkedHashMap<>();
+        Map<String, Object> skuProp = new LinkedHashMap<>();
+        skuProp.put("type", "string");
+        Map<String, Object> qtyProp = new LinkedHashMap<>();
+        qtyProp.put("type", "integer");
+        itemProps.put("sku", skuProp);
+        itemProps.put("quantity", qtyProp);
+        itemElement.put("properties", itemProps);
+        itemsProp.put("items", itemElement);
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("orderId", orderIdProp);
+        properties.put("items", itemsProp);
+        data.put("properties", properties);
+        data.put("additionalProperties", additionalProps);
+        data.put("required", Arrays.asList("orderId"));
+        return data;
+    }
+
+    @Test
+    public void testSchemaDefOperations() {
+        String schemaName = "schema_" + name.getMethodName();
+        Map<String, Object> dataV1 = nestedData("object", true);
+
+        SchemaDef v1 = buildSchema(schemaName, 1, dataV1);
+        SchemaDef created = metadataDAO.createSchema(v1);
+        assertEquals(schemaName, created.getName());
+        assertEquals(1, created.getVersion());
+        assertEquals(SchemaDef.Type.JSON, created.getType());
+
+        // Exact version lookup with nested data round-trip
+        SchemaDef found = metadataDAO.getSchema(schemaName, 1).orElse(null);
+        assertNotNull(found);
+        assertEquals(schemaName, found.getName());
+        assertEquals(1, found.getVersion());
+        assertEquals(SchemaDef.Type.JSON, found.getType());
+        assertNotNull(found.getData());
+        assertEquals("object", found.getData().get("type"));
+        assertEquals(Boolean.TRUE, found.getData().get("additionalProperties"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> props = (Map<String, Object>) found.getData().get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> orderIdProp = (Map<String, Object>) props.get("orderId");
+        assertEquals("string", orderIdProp.get("type"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> itemsProp = (Map<String, Object>) props.get("items");
+        assertEquals("array", itemsProp.get("type"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> itemElement = (Map<String, Object>) itemsProp.get("items");
+        assertEquals("object", itemElement.get("type"));
+        assertEquals(Arrays.asList("orderId"), found.getData().get("required"));
+
+        // Create version 2
+        Map<String, Object> dataV2 = nestedData("object", false);
+        SchemaDef v2 = buildSchema(schemaName, 2, dataV2);
+        metadataDAO.createSchema(v2);
+
+        // Latest lookup returns highest version
+        SchemaDef latest = metadataDAO.getSchema(schemaName, null).orElse(null);
+        assertNotNull(latest);
+        assertEquals(2, latest.getVersion());
+
+        // getAllSchemas(true) returns all versions ordered by name ASC, version ASC
+        List<SchemaDef> all = metadataDAO.getAllSchemas(true);
+        List<SchemaDef> schemaAll =
+                all.stream()
+                        .filter(s -> schemaName.equals(s.getName()))
+                        .collect(Collectors.toList());
+        assertEquals(2, schemaAll.size());
+        assertEquals(1, schemaAll.get(0).getVersion());
+        assertEquals(2, schemaAll.get(1).getVersion());
+
+        // getAllSchemas(false) returns latest version per name
+        List<SchemaDef> latestList = metadataDAO.getAllSchemas(false);
+        List<SchemaDef> schemaLatest =
+                latestList.stream()
+                        .filter(s -> schemaName.equals(s.getName()))
+                        .collect(Collectors.toList());
+        assertEquals(1, schemaLatest.size());
+        assertEquals(2, schemaLatest.get(0).getVersion());
+
+        // Update version 1 data
+        dataV1.put("additionalProperties", false);
+        v1.setData(dataV1);
+        SchemaDef updated = metadataDAO.updateSchema(v1);
+        assertNotNull(updated);
+        SchemaDef updatedFound = metadataDAO.getSchema(schemaName, 1).orElse(null);
+        assertNotNull(updatedFound);
+        assertEquals(Boolean.FALSE, updatedFound.getData().get("additionalProperties"));
+
+        // Delete exact version 2
+        metadataDAO.removeSchema(schemaName, 2);
+        assertFalse(metadataDAO.getSchema(schemaName, 2).isPresent());
+
+        // After deletion, latest falls back to version 1
+        SchemaDef latestAfterDelete = metadataDAO.getSchema(schemaName, null).orElse(null);
+        assertNotNull(latestAfterDelete);
+        assertEquals(1, latestAfterDelete.getVersion());
+    }
+
+    @Test
+    public void testSchemaDuplicateConflict() {
+        String schemaName = "schema_dup_" + name.getMethodName();
+        SchemaDef schema = buildSchema(schemaName, 1, nestedData("object", true));
+        metadataDAO.createSchema(schema);
+
+        ConflictException ex =
+                assertThrows(ConflictException.class, () -> metadataDAO.createSchema(schema));
+        assertTrue(ex.getMessage().contains(schemaName));
+        assertTrue(ex.getMessage().contains("already exists"));
+    }
+
+    @Test
+    public void testSchemaUpdateNotFound() {
+        String schemaName = "schema_update_nf_" + name.getMethodName();
+        SchemaDef schema = buildSchema(schemaName, 1, nestedData("object", true));
+
+        NotFoundException ex =
+                assertThrows(NotFoundException.class, () -> metadataDAO.updateSchema(schema));
+        assertTrue(ex.getMessage().contains(schemaName));
+    }
+
+    @Test
+    public void testSchemaRemoveNotFound() {
+        String schemaName = "schema_remove_nf_" + name.getMethodName();
+
+        NotFoundException ex =
+                assertThrows(
+                        NotFoundException.class, () -> metadataDAO.removeSchema(schemaName, 1));
+        assertTrue(ex.getMessage().contains(schemaName));
+    }
+
+    @Test
+    public void testSchemaGetLatestWhenMultipleNames() {
+        // Verify that latest selection works per-name when multiple schema names exist
+        String nameA = "schema_multiA_" + name.getMethodName();
+        String nameB = "schema_multiB_" + name.getMethodName();
+
+        metadataDAO.createSchema(buildSchema(nameA, 1, nestedData("object", true)));
+        metadataDAO.createSchema(buildSchema(nameA, 3, nestedData("object", true)));
+        metadataDAO.createSchema(buildSchema(nameB, 2, nestedData("object", true)));
+
+        assertEquals(3, metadataDAO.getSchema(nameA, null).orElseThrow().getVersion());
+        assertEquals(2, metadataDAO.getSchema(nameB, null).orElseThrow().getVersion());
+
+        // Latest-only list returns one per name
+        List<SchemaDef> latest =
+                metadataDAO.getAllSchemas(false).stream()
+                        .filter(s -> nameA.equals(s.getName()) || nameB.equals(s.getName()))
+                        .collect(Collectors.toList());
+        assertEquals(2, latest.size());
+    }
+
+    @Test
+    public void testSchemaTenantIsolation() {
+        String tenantA = "tA_" + name.getMethodName();
+        String tenantB = "tB_" + name.getMethodName();
+        String schemaName = "schema_tenant_" + name.getMethodName();
+
+        // Tenant A: create schema v1 with distinct data
+        Map<String, Object> dataA = new LinkedHashMap<>();
+        dataA.put("type", "object");
+        dataA.put("tenant", "A");
+        TenantContext.runWithTenant(
+                tenantA, () -> metadataDAO.createSchema(buildSchema(schemaName, 1, dataA)));
+
+        // Tenant B: create the SAME name+version with different data
+        Map<String, Object> dataB = new LinkedHashMap<>();
+        dataB.put("type", "object");
+        dataB.put("tenant", "B");
+        TenantContext.runWithTenant(
+                tenantB, () -> metadataDAO.createSchema(buildSchema(schemaName, 1, dataB)));
+
+        // Each tenant reads its own data
+        SchemaDef fromA =
+                TenantContext.callWithTenant(
+                        tenantA, () -> metadataDAO.getSchema(schemaName, 1).orElse(null));
+        assertNotNull(fromA);
+        assertEquals("A", fromA.getData().get("tenant"));
+
+        SchemaDef fromB =
+                TenantContext.callWithTenant(
+                        tenantB, () -> metadataDAO.getSchema(schemaName, 1).orElse(null));
+        assertNotNull(fromB);
+        assertEquals("B", fromB.getData().get("tenant"));
+
+        // Each tenant's getAllSchemas only shows its own copy
+        long countA =
+                TenantContext.callWithTenant(
+                        tenantA,
+                        () ->
+                                metadataDAO.getAllSchemas(true).stream()
+                                        .filter(s -> schemaName.equals(s.getName()))
+                                        .count());
+        assertEquals(1, countA);
+
+        long countB =
+                TenantContext.callWithTenant(
+                        tenantB,
+                        () ->
+                                metadataDAO.getAllSchemas(true).stream()
+                                        .filter(s -> schemaName.equals(s.getName()))
+                                        .count());
+        assertEquals(1, countB);
+
+        // Delete in tenant A does not affect tenant B
+        TenantContext.runWithTenant(tenantA, () -> metadataDAO.removeSchema(schemaName, 1));
+        assertFalse(
+                TenantContext.callWithTenant(
+                        tenantA, () -> metadataDAO.getSchema(schemaName, 1).isPresent()));
+        assertTrue(
+                TenantContext.callWithTenant(
+                        tenantB, () -> metadataDAO.getSchema(schemaName, 1).isPresent()));
+
+        // Creating in tenant A again (same name+version) succeeds because A deleted it
+        TenantContext.runWithTenant(
+                tenantA, () -> metadataDAO.createSchema(buildSchema(schemaName, 1, dataA)));
     }
 }

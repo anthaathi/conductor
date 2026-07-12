@@ -53,21 +53,25 @@ public class MapType extends GenericType {
     public void mapToProto(String field, MethodSpec.Builder method) {
         AbstractType valueType = getValueType();
         if (valueType instanceof ScalarType) {
+            method.beginControlFlow("if (from.$L() != null)", javaMethodName("get", field));
             method.addStatement(
                     "to.$L( from.$L() )",
                     protoMethodName("putAll", field),
                     javaMethodName("get", field));
+            method.endControlFlow();
         } else {
             TypeName typeName =
                     ParameterizedTypeName.get(
                             Map.Entry.class,
                             getKeyType().getJavaType(),
                             getValueType().getJavaType());
+            method.beginControlFlow("if (from.$L() != null)", javaMethodName("get", field));
             method.beginControlFlow(
                     "for ($T pair : from.$L().entrySet())", typeName, javaMethodName("get", field));
             method.addStatement(
                     "to.$L( pair.getKey(), toProto( pair.getValue() ) )",
                     protoMethodName("put", field));
+            method.endControlFlow();
             method.endControlFlow();
         }
     }

@@ -4,7 +4,7 @@
  * These items are merged with plugin-registered items in UiSidebar.
  * - Executions submenu (Workflow, Scheduler, Queue Monitor)
  * - Run Workflow button
- * - Definitions submenu (Workflow, Task, Event Handler, Scheduler)
+ * - Definitions submenu (Workflow, Task, Event Handler, Schemas, Scheduler)
  * - Help menu
  * - API Docs
  */
@@ -32,6 +32,7 @@ import {
   TASK_DEF_URL,
   TASK_QUEUE_URL,
   TENANTS_URL,
+  SCHEMAS_URL,
   WORKFLOW_DEFINITION_URL,
   WORKFLOW_EXECUTION_URL,
 } from "utils/constants/route";
@@ -66,6 +67,7 @@ const CORE_SIDEBAR_POSITIONS = {
     workflowDefItem: 100,
     taskDefItem: 200,
     eventHandlerDefItem: 300,
+    schemasItem: 325,
     schedulerDefItem: 350,
   },
   // Help submenu children
@@ -243,6 +245,17 @@ export function getCoreSidebarItems(open: boolean): MenuItemType[] {
           hotkeys: "",
           hidden: false,
           position: D.eventHandlerDefItem,
+        },
+        {
+          id: "schemasItem",
+          title: "Schemas",
+          icon: null,
+          linkTo: SCHEMAS_URL.BASE,
+          activeRoutes: [SCHEMAS_URL.DEF, SCHEMAS_URL.EDIT],
+          shortcuts: [],
+          hotkeys: "",
+          hidden: false,
+          position: D.schemasItem,
         },
         {
           id: "schedulerDefItem",

@@ -837,6 +837,21 @@ public class ExecutionDAOFacade {
         }
     }
 
+    /**
+     * Downloads an external payload from external storage without persisting anything. Used to
+     * hydrate workflow input or task output payloads for schema validation before the owning
+     * workflow/task is persisted.
+     *
+     * @param path external payload storage path
+     * @return the deserialized payload, or {@code null} if the path is blank
+     */
+    public Map<String, Object> downloadExternalPayload(String path) {
+        if (StringUtils.isBlank(path)) {
+            return null;
+        }
+        return externalPayloadStorageUtils.downloadPayload(path);
+    }
+
     class DelayWorkflowUpdate implements Runnable {
 
         private final String workflowId;

@@ -147,8 +147,13 @@ public class TaskDef extends Auditable {
     @ProtoField(id = 23)
     private boolean taskStatusListenerEnabled = true;
 
+    @ProtoField(id = 26)
     private SchemaDef inputSchema;
+
+    @ProtoField(id = 27)
     private SchemaDef outputSchema;
+
+    @ProtoField(id = 28)
     private boolean enforceSchema;
 
     public TaskDef() {}

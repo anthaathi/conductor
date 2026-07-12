@@ -16,6 +16,10 @@ import {
 import { SchemaDefinition } from "types/SchemaDefinition";
 import { EnforceSchema } from "./EnforceSchemaForm";
 import TaskFormSection from "./TaskFormSection";
+import {
+  OssSchemaEditDialog,
+  OssSchemaPreviewDialog,
+} from "pages/definition/schema/OssSchemaDialogs";
 
 export interface SchemaFormValue {
   name: string;
@@ -41,9 +45,11 @@ const SchemaFormItem = forwardRef<
   const [editingSchema, setEditingSchema] = useState<boolean>(false);
   const [previewSchema, setPreviewSchema] = useState<boolean>(false);
 
-  // Get dialog components from plugin registry (enterprise-only)
-  const SchemaEditDialog = pluginRegistry.getSchemaEditDialog();
-  const SchemaPreviewDialog = pluginRegistry.getSchemaPreviewDialog();
+  // Enterprise plugins retain precedence; OSS supplies complete fallback dialogs.
+  const SchemaEditDialog =
+    pluginRegistry.getSchemaEditDialog() ?? OssSchemaEditDialog;
+  const SchemaPreviewDialog =
+    pluginRegistry.getSchemaPreviewDialog() ?? OssSchemaPreviewDialog;
 
   useImperativeHandle(ref, () => ({
     refetch: () => {

@@ -101,7 +101,8 @@ public class TestWorkflowExecutorDecideLoop {
                         systemTaskRegistry,
                         mock(ParametersUtils.class),
                         mock(IDGenerator.class),
-                        Optional.empty());
+                        Optional.empty(),
+                        mock(org.conductoross.conductor.core.schema.SchemaValidationService.class));
     }
 
     /**

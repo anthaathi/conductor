@@ -25,7 +25,6 @@
  * - Remote Services
  * - Metrics
  * - Environment Variables
- * - Schemas
  * - Workers
  */
 
@@ -34,11 +33,13 @@ import DefaultAuthGuard from "components/features/auth/AuthGuard";
 import ApiReferencePage from "pages/apiDocs/ApiReferencePage";
 import { CreatorFlags } from "pages/creatorFlags/CreatorFlags";
 import { TaskDefinition } from "pages/definition/task";
+import { SchemaDefinition } from "pages/definition/schema";
 import WorkflowDefinition from "pages/definition/WorkflowDefinition";
 import {
   EventHandler as EventHandlerDefinitions,
   Schedules as ScheduleDefinitions,
   Task as TaskDefinitions,
+  Schema as SchemaDefinitions,
   Workflow as WorkflowDefinitions,
 } from "pages/definitions";
 import ErrorPage from "pages/error/ErrorPage";
@@ -60,6 +61,7 @@ import {
   TASK_QUEUE_URL,
   TENANTS_URL,
   WORKFLOW_DEFINITION_URL,
+  SCHEMAS_URL,
 } from "utils/constants/route";
 import {
   AgentDefinitions,
@@ -145,6 +147,20 @@ const getCoreAuthenticatedRoutes = () => [
   {
     path: EVENT_HANDLERS_URL.NEW,
     element: <EventHandlerDefinition />,
+  },
+
+  // Schemas
+  {
+    path: SCHEMAS_URL.BASE,
+    element: <SchemaDefinitions />,
+  },
+  {
+    path: SCHEMAS_URL.DEF,
+    element: <SchemaDefinition />,
+  },
+  {
+    path: SCHEMAS_URL.EDIT,
+    element: <SchemaDefinition />,
   },
 
   // Scheduler Definitions

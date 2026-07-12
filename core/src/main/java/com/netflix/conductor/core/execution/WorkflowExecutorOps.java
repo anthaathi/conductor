@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.time.StopWatch;
+import org.conductoross.conductor.core.schema.SchemaValidationService;
 import org.conductoross.conductor.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,6 +93,7 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
     private long activeWorkerLastPollMs;
     private final ExecutionLockService executionLockService;
     private final Optional<WorkflowMessageQueueDAO> workflowMessageQueueDAO;
+    private final SchemaValidationService schemaValidationService;
 
     private final Predicate<PollData> validateLastPolledTime =
             pollData ->
@@ -111,7 +113,8 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
             SystemTaskRegistry systemTaskRegistry,
             ParametersUtils parametersUtils,
             IDGenerator idGenerator,
-            Optional<WorkflowMessageQueueDAO> workflowMessageQueueDAO) {
+            Optional<WorkflowMessageQueueDAO> workflowMessageQueueDAO,
+            SchemaValidationService schemaValidationService) {
         this.deciderService = deciderService;
         this.metadataDAO = metadataDAO;
         this.queueDAO = queueDAO;
@@ -126,6 +129,7 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
         this.idGenerator = idGenerator;
         this.systemTaskRegistry = systemTaskRegistry;
         this.workflowMessageQueueDAO = workflowMessageQueueDAO;
+        this.schemaValidationService = schemaValidationService;
     }
 
     /**
@@ -671,6 +675,12 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
         }
 
         deciderService.updateWorkflowOutput(workflow, null);
+        try {
+            schemaValidationService.validateWorkflowOutput(
+                    workflow.getWorkflowDefinition(), workflow.getOutput());
+        } catch (IllegalArgumentException e) {
+            throw new TerminateWorkflowException(e.getMessage(), WorkflowModel.Status.FAILED);
+        }
 
         workflow.setStatus(WorkflowModel.Status.COMPLETED);
 
@@ -950,6 +960,19 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
         task.setReasonForIncompletion(taskResult.getReasonForIncompletion());
         task.setWorkerId(taskResult.getWorkerId());
         task.setCallbackAfterSeconds(taskResult.getCallbackAfterSeconds());
+        if (taskResult.getStatus() == TaskResult.Status.COMPLETED) {
+            // Validate completed task output before copying it into the TaskModel and before
+            // persisting. External output payloads must be hydrated before validation. On
+            // failure validateTaskOutput throws IllegalArgumentException, which leaves the task
+            // un-persisted and not marked complete.
+            Map<String, Object> outputToValidate =
+                    StringUtils.isNotBlank(taskResult.getExternalOutputPayloadStoragePath())
+                            ? executionDAOFacade.downloadExternalPayload(
+                                    taskResult.getExternalOutputPayloadStoragePath())
+                            : taskResult.getOutputData();
+            schemaValidationService.validateTaskOutput(
+                    task.getTaskDefinition().orElse(null), outputToValidate);
+        }
         task.setOutputData(taskResult.getOutputData());
         task.setSubWorkflowId(taskResult.getSubWorkflowId());
 
@@ -1779,6 +1802,20 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
         List<TaskModel> tasksToBeQueued;
         boolean startedSystemTasks = false;
 
+        // Validate task inputs before persisting/queuing. Schema validation failures must fail the
+        // workflow with the validation message rather than queue invalid task data. Kept outside
+        // the scheduling try-block so the validation message reaches the decider unchanged.
+        if (tasks != null) {
+            for (TaskModel task : tasks) {
+                try {
+                    schemaValidationService.validateTaskInput(
+                            task.getTaskDefinition().orElse(null), task.getInputData());
+                } catch (IllegalArgumentException e) {
+                    throw new TerminateWorkflowException(e.getMessage());
+                }
+            }
+        }
+
         try {
             if (tasks == null || tasks.isEmpty()) {
                 return false;
@@ -2567,7 +2604,14 @@ public class WorkflowExecutorOps implements WorkflowExecutor {
             Map<String, Object> parsedInput =
                     parametersUtils.getWorkflowInput(workflowDefinition, workflowInput);
             workflow.setInput(parsedInput);
-        } else {
+            schemaValidationService.validateWorkflowInput(workflowDefinition, parsedInput);
+        } else if (StringUtils.isNotBlank(input.getExternalInputPayloadStoragePath())) {
+            // External workflow input must be hydrated and validated before the workflow is
+            // persisted. Download without persisting so validation can reject bad input upfront.
+            Map<String, Object> externalInput =
+                    executionDAOFacade.downloadExternalPayload(
+                            input.getExternalInputPayloadStoragePath());
+            schemaValidationService.validateWorkflowInput(workflowDefinition, externalInput);
             workflow.setExternalInputPayloadStoragePath(input.getExternalInputPayloadStoragePath());
         }
         return workflow;

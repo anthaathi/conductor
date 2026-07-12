@@ -53,6 +53,11 @@ vi.mock("utils/constants/route", () => ({
   SKILLS_URL: { BASE: "/skills" },
   TASK_DEF_URL: { BASE: "/taskDef", NAME: "/taskDef/:name" },
   TASK_QUEUE_URL: { BASE: "/taskQueue" },
+  SCHEMAS_URL: {
+    BASE: "/schemas",
+    DEF: "/schemas/schemaDef",
+    EDIT: "/schemas/:schemaName/:version?",
+  },
   TENANTS_URL: { BASE: "/tenants" },
   WORKFLOW_DEFINITION_URL: {
     BASE: "/workflowDef",
@@ -200,6 +205,71 @@ describe("getCoreSidebarItems", () => {
       expect(schedulerDef?.position).toBeGreaterThan(
         eventHandler?.position ?? 0,
       );
+    });
+  });
+
+  describe("schemas item", () => {
+    it("is present in the definitionsSubMenu", () => {
+      const schemas = findNestedItem(
+        items,
+        "definitionsSubMenu",
+        "schemasItem",
+      );
+      expect(schemas).toBeDefined();
+    });
+
+    it("links to the schemas page", () => {
+      const schemas = findNestedItem(
+        items,
+        "definitionsSubMenu",
+        "schemasItem",
+      );
+      expect(schemas?.linkTo).toBe("/schemas");
+    });
+
+    it("is titled Schemas", () => {
+      const schemas = findNestedItem(
+        items,
+        "definitionsSubMenu",
+        "schemasItem",
+      );
+      expect(schemas?.title).toBe("Schemas");
+    });
+
+    it("is visible (not hidden) by default", () => {
+      const schemas = findNestedItem(
+        items,
+        "definitionsSubMenu",
+        "schemasItem",
+      );
+      expect(schemas?.hidden).toBe(false);
+    });
+
+    it("includes activeRoutes for schema def and edit routes", () => {
+      const schemas = findNestedItem(
+        items,
+        "definitionsSubMenu",
+        "schemasItem",
+      );
+      expect(schemas?.activeRoutes).toContain("/schemas/schemaDef");
+      expect(schemas?.activeRoutes).toContain(
+        "/schemas/:schemaName/:version?",
+      );
+    });
+
+    it("is positioned after eventHandlerDefItem (300) and before schedulerDefItem (350)", () => {
+      const defMenu = findItem(items, "definitionsSubMenu");
+      const schemas = defMenu?.items?.find((i) => i.id === "schemasItem");
+      const eventHandler = defMenu?.items?.find(
+        (i) => i.id === "eventHandlerDefItem",
+      );
+      const scheduler = defMenu?.items?.find(
+        (i) => i.id === "schedulerDefItem",
+      );
+      expect(schemas?.position).toBeGreaterThan(
+        eventHandler?.position ?? 0,
+      );
+      expect(schemas?.position).toBeLessThan(scheduler?.position ?? Infinity);
     });
   });
 

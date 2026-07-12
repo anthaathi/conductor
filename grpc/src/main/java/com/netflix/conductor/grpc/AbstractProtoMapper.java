@@ -92,8 +92,10 @@ public abstract class AbstractProtoMapper {
         if (from.getReferenceName() != null) {
             to.setReferenceName( from.getReferenceName() );
         }
-        for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
-            to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
+                to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getType() != null) {
             to.setType( from.getType() );
@@ -151,8 +153,10 @@ public abstract class AbstractProtoMapper {
         if (from.getAction() != null) {
             to.setAction( toProto( from.getAction() ) );
         }
-        for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
-            to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutput() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
+                to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         return to.build();
     }
@@ -236,8 +240,10 @@ public abstract class AbstractProtoMapper {
         if (from.getWorkflowId() != null) {
             to.setWorkflowId( from.getWorkflowId() );
         }
-        for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
-            to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getVariables() != null) {
+            for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
+                to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.isAppendArray() != null) {
             to.setAppendArray( from.isAppendArray() );
@@ -289,13 +295,17 @@ public abstract class AbstractProtoMapper {
         if (from.getCorrelationId() != null) {
             to.setCorrelationId( from.getCorrelationId() );
         }
-        for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
-            to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
+                to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getInputMessage() != null) {
             to.setInputMessage( toProto( from.getInputMessage() ) );
         }
-        to.putAllTaskToDomain( from.getTaskToDomain() );
+        if (from.getTaskToDomain() != null) {
+            to.putAllTaskToDomain( from.getTaskToDomain() );
+        }
         return to.build();
     }
 
@@ -324,8 +334,10 @@ public abstract class AbstractProtoMapper {
         if (from.getTaskRefName() != null) {
             to.setTaskRefName( from.getTaskRefName() );
         }
-        for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
-            to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutput() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
+                to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getOutputMessage() != null) {
             to.setOutputMessage( toProto( from.getOutputMessage() ) );
@@ -451,8 +463,10 @@ public abstract class AbstractProtoMapper {
         if (from.getUpdateNetworkLatency() != null) {
             to.setUpdateNetworkLatency( from.getUpdateNetworkLatency() );
         }
-        for (Map.Entry<String, Object> pair : from.getAdditionalContext().entrySet()) {
-            to.putAdditionalContext( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getAdditionalContext() != null) {
+            for (Map.Entry<String, Object> pair : from.getAdditionalContext().entrySet()) {
+                to.putAdditionalContext( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         return to.build();
     }
@@ -545,14 +559,18 @@ public abstract class AbstractProtoMapper {
         if (from.getReRunFromWorkflowId() != null) {
             to.setReRunFromWorkflowId( from.getReRunFromWorkflowId() );
         }
-        for (Map.Entry<String, Object> pair : from.getWorkflowInput().entrySet()) {
-            to.putWorkflowInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getWorkflowInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getWorkflowInput().entrySet()) {
+                to.putWorkflowInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getReRunFromTaskId() != null) {
             to.setReRunFromTaskId( from.getReRunFromTaskId() );
         }
-        for (Map.Entry<String, Object> pair : from.getTaskInput().entrySet()) {
-            to.putTaskInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getTaskInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getTaskInput().entrySet()) {
+                to.putTaskInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getCorrelationId() != null) {
             to.setCorrelationId( from.getCorrelationId() );
@@ -587,6 +605,14 @@ public abstract class AbstractProtoMapper {
         if (from.getType() != null) {
             to.setType( toProto( from.getType() ) );
         }
+        if (from.getData() != null) {
+            for (Map.Entry<String, Object> pair : from.getData().entrySet()) {
+                to.putData( pair.getKey(), toProto( pair.getValue() ) );
+            }
+        }
+        if (from.getExternalRef() != null) {
+            to.setExternalRef( from.getExternalRef() );
+        }
         return to.build();
     }
 
@@ -595,6 +621,12 @@ public abstract class AbstractProtoMapper {
         to.setName( from.getName() );
         to.setVersion( from.getVersion() );
         to.setType( fromProto( from.getType() ) );
+        Map<String, Object> dataMap = new HashMap<String, Object>();
+        for (Map.Entry<String, Value> pair : from.getDataMap().entrySet()) {
+            dataMap.put( pair.getKey(), fromProto( pair.getValue() ) );
+        }
+        to.setData(dataMap);
+        to.setExternalRef( from.getExternalRef() );
         return to;
     }
 
@@ -652,10 +684,14 @@ public abstract class AbstractProtoMapper {
         if (from.getCorrelationId() != null) {
             to.setCorrelationId( from.getCorrelationId() );
         }
-        for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
-            to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
+                to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
-        to.putAllTaskToDomain( from.getTaskToDomain() );
+        if (from.getTaskToDomain() != null) {
+            to.putAllTaskToDomain( from.getTaskToDomain() );
+        }
         if (from.getWorkflowDef() != null) {
             to.setWorkflowDef( toProto( from.getWorkflowDef() ) );
         }
@@ -696,8 +732,10 @@ public abstract class AbstractProtoMapper {
         if (from.getType() != null) {
             to.setType( from.getType() );
         }
-        for (Map.Entry<String, Object> pair : from.getPayload().entrySet()) {
-            to.putPayload( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getPayload() != null) {
+            for (Map.Entry<String, Object> pair : from.getPayload().entrySet()) {
+                to.putPayload( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         return to.build();
     }
@@ -721,7 +759,9 @@ public abstract class AbstractProtoMapper {
         if (from.getVersion() != null) {
             to.setVersion( from.getVersion() );
         }
-        to.putAllTaskToDomain( from.getTaskToDomain() );
+        if (from.getTaskToDomain() != null) {
+            to.putAllTaskToDomain( from.getTaskToDomain() );
+        }
         if (from.getWorkflowDefinition() != null) {
             to.setWorkflowDefinition( toProto( from.getWorkflowDefinition() ) );
         }
@@ -747,8 +787,10 @@ public abstract class AbstractProtoMapper {
         if (from.getStatus() != null) {
             to.setStatus( toProto( from.getStatus() ) );
         }
-        for (Map.Entry<String, Object> pair : from.getInputData().entrySet()) {
-            to.putInputData( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInputData() != null) {
+            for (Map.Entry<String, Object> pair : from.getInputData().entrySet()) {
+                to.putInputData( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getReferenceTaskName() != null) {
             to.setReferenceTaskName( from.getReferenceTaskName() );
@@ -790,8 +832,10 @@ public abstract class AbstractProtoMapper {
         if (from.getWorkerId() != null) {
             to.setWorkerId( from.getWorkerId() );
         }
-        for (Map.Entry<String, Object> pair : from.getOutputData().entrySet()) {
-            to.putOutputData( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutputData() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutputData().entrySet()) {
+                to.putOutputData( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getWorkflowTask() != null) {
             to.setWorkflowTask( toProto( from.getWorkflowTask() ) );
@@ -956,8 +1000,10 @@ public abstract class AbstractProtoMapper {
         if (from.getConcurrentExecLimit() != null) {
             to.setConcurrentExecLimit( from.getConcurrentExecLimit() );
         }
-        for (Map.Entry<String, Object> pair : from.getInputTemplate().entrySet()) {
-            to.putInputTemplate( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInputTemplate() != null) {
+            for (Map.Entry<String, Object> pair : from.getInputTemplate().entrySet()) {
+                to.putInputTemplate( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getRateLimitPerFrequency() != null) {
             to.setRateLimitPerFrequency( from.getRateLimitPerFrequency() );
@@ -987,6 +1033,13 @@ public abstract class AbstractProtoMapper {
         }
         to.setTotalTimeoutSeconds( from.getTotalTimeoutSeconds() );
         to.setTaskStatusListenerEnabled( from.isTaskStatusListenerEnabled() );
+        if (from.getInputSchema() != null) {
+            to.setInputSchema( toProto( from.getInputSchema() ) );
+        }
+        if (from.getOutputSchema() != null) {
+            to.setOutputSchema( toProto( from.getOutputSchema() ) );
+        }
+        to.setEnforceSchema( from.isEnforceSchema() );
         return to.build();
     }
 
@@ -1020,6 +1073,13 @@ public abstract class AbstractProtoMapper {
         to.setBaseType( from.getBaseType() );
         to.setTotalTimeoutSeconds( from.getTotalTimeoutSeconds() );
         to.setTaskStatusListenerEnabled( from.getTaskStatusListenerEnabled() );
+        if (from.hasInputSchema()) {
+            to.setInputSchema( fromProto( from.getInputSchema() ) );
+        }
+        if (from.hasOutputSchema()) {
+            to.setOutputSchema( fromProto( from.getOutputSchema() ) );
+        }
+        to.setEnforceSchema( from.getEnforceSchema() );
         return to;
     }
 
@@ -1105,8 +1165,10 @@ public abstract class AbstractProtoMapper {
         if (from.getStatus() != null) {
             to.setStatus( toProto( from.getStatus() ) );
         }
-        for (Map.Entry<String, Object> pair : from.getOutputData().entrySet()) {
-            to.putOutputData( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutputData() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutputData().entrySet()) {
+                to.putOutputData( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getOutputMessage() != null) {
             to.setOutputMessage( toProto( from.getOutputMessage() ) );
@@ -1249,11 +1311,15 @@ public abstract class AbstractProtoMapper {
 
     public UpgradeWorkflowRequestPb.UpgradeWorkflowRequest toProto(UpgradeWorkflowRequest from) {
         UpgradeWorkflowRequestPb.UpgradeWorkflowRequest.Builder to = UpgradeWorkflowRequestPb.UpgradeWorkflowRequest.newBuilder();
-        for (Map.Entry<String, Object> pair : from.getTaskOutput().entrySet()) {
-            to.putTaskOutput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getTaskOutput() != null) {
+            for (Map.Entry<String, Object> pair : from.getTaskOutput().entrySet()) {
+                to.putTaskOutput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
-        for (Map.Entry<String, Object> pair : from.getWorkflowInput().entrySet()) {
-            to.putWorkflowInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getWorkflowInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getWorkflowInput().entrySet()) {
+                to.putWorkflowInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getVersion() != null) {
             to.setVersion( from.getVersion() );
@@ -1299,11 +1365,15 @@ public abstract class AbstractProtoMapper {
         for (Task elem : from.getTasks()) {
             to.addTasks( toProto(elem) );
         }
-        for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
-            to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInput() != null) {
+            for (Map.Entry<String, Object> pair : from.getInput().entrySet()) {
+                to.putInput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
-        for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
-            to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutput() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutput().entrySet()) {
+                to.putOutput( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getCorrelationId() != null) {
             to.setCorrelationId( from.getCorrelationId() );
@@ -1317,7 +1387,9 @@ public abstract class AbstractProtoMapper {
         if (from.getEvent() != null) {
             to.setEvent( from.getEvent() );
         }
-        to.putAllTaskToDomain( from.getTaskToDomain() );
+        if (from.getTaskToDomain() != null) {
+            to.putAllTaskToDomain( from.getTaskToDomain() );
+        }
         to.addAllFailedReferenceTaskNames( from.getFailedReferenceTaskNames() );
         if (from.getWorkflowDefinition() != null) {
             to.setWorkflowDefinition( toProto( from.getWorkflowDefinition() ) );
@@ -1329,8 +1401,10 @@ public abstract class AbstractProtoMapper {
             to.setExternalOutputPayloadStoragePath( from.getExternalOutputPayloadStoragePath() );
         }
         to.setPriority( from.getPriority() );
-        for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
-            to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getVariables() != null) {
+            for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
+                to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         to.setLastRetriedTime( from.getLastRetriedTime() );
         to.addAllFailedTaskNames( from.getFailedTaskNames() );
@@ -1422,8 +1496,10 @@ public abstract class AbstractProtoMapper {
             to.addTasks( toProto(elem) );
         }
         to.addAllInputParameters( from.getInputParameters() );
-        for (Map.Entry<String, Object> pair : from.getOutputParameters().entrySet()) {
-            to.putOutputParameters( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getOutputParameters() != null) {
+            for (Map.Entry<String, Object> pair : from.getOutputParameters().entrySet()) {
+                to.putOutputParameters( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getFailureWorkflow() != null) {
             to.setFailureWorkflow( from.getFailureWorkflow() );
@@ -1438,11 +1514,15 @@ public abstract class AbstractProtoMapper {
             to.setTimeoutPolicy( toProto( from.getTimeoutPolicy() ) );
         }
         to.setTimeoutSeconds( from.getTimeoutSeconds() );
-        for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
-            to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getVariables() != null) {
+            for (Map.Entry<String, Object> pair : from.getVariables().entrySet()) {
+                to.putVariables( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
-        for (Map.Entry<String, Object> pair : from.getInputTemplate().entrySet()) {
-            to.putInputTemplate( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInputTemplate() != null) {
+            for (Map.Entry<String, Object> pair : from.getInputTemplate().entrySet()) {
+                to.putInputTemplate( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getFailureWorkflowVersion() != null) {
             to.setFailureWorkflowVersion( from.getFailureWorkflowVersion() );
@@ -1460,8 +1540,10 @@ public abstract class AbstractProtoMapper {
             to.setOutputSchema( toProto( from.getOutputSchema() ) );
         }
         to.setEnforceSchema( from.isEnforceSchema() );
-        for (Map.Entry<String, Object> pair : from.getMetadata().entrySet()) {
-            to.putMetadata( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getMetadata() != null) {
+            for (Map.Entry<String, Object> pair : from.getMetadata().entrySet()) {
+                to.putMetadata( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getCacheConfig() != null) {
             to.setCacheConfig( toProto( from.getCacheConfig() ) );
@@ -1618,7 +1700,9 @@ public abstract class AbstractProtoMapper {
         if (from.getCreatedBy() != null) {
             to.setCreatedBy( from.getCreatedBy() );
         }
-        to.putAllTaskToDomain( from.getTaskToDomain() );
+        if (from.getTaskToDomain() != null) {
+            to.putAllTaskToDomain( from.getTaskToDomain() );
+        }
         if (from.getIdempotencyKey() != null) {
             to.setIdempotencyKey( from.getIdempotencyKey() );
         }
@@ -1670,8 +1754,10 @@ public abstract class AbstractProtoMapper {
         if (from.getDescription() != null) {
             to.setDescription( from.getDescription() );
         }
-        for (Map.Entry<String, Object> pair : from.getInputParameters().entrySet()) {
-            to.putInputParameters( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getInputParameters() != null) {
+            for (Map.Entry<String, Object> pair : from.getInputParameters().entrySet()) {
+                to.putInputParameters( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getType() != null) {
             to.setType( from.getType() );
@@ -1688,8 +1774,10 @@ public abstract class AbstractProtoMapper {
         if (from.getScriptExpression() != null) {
             to.setScriptExpression( from.getScriptExpression() );
         }
-        for (Map.Entry<String, List<WorkflowTask>> pair : from.getDecisionCases().entrySet()) {
-            to.putDecisionCases( pair.getKey(), toProto( pair.getValue() ) );
+        if (from.getDecisionCases() != null) {
+            for (Map.Entry<String, List<WorkflowTask>> pair : from.getDecisionCases().entrySet()) {
+                to.putDecisionCases( pair.getKey(), toProto( pair.getValue() ) );
+            }
         }
         if (from.getDynamicForkTasksParam() != null) {
             to.setDynamicForkTasksParam( from.getDynamicForkTasksParam() );

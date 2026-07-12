@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.conductoross.conductor.core.schema.SchemaReferenceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -51,9 +52,12 @@ public class MetadataMapperService {
 
     public static final Logger LOGGER = LoggerFactory.getLogger(MetadataMapperService.class);
     private final MetadataDAO metadataDAO;
+    private final SchemaReferenceResolver schemaReferenceResolver;
 
-    public MetadataMapperService(MetadataDAO metadataDAO) {
+    public MetadataMapperService(
+            MetadataDAO metadataDAO, SchemaReferenceResolver schemaReferenceResolver) {
         this.metadataDAO = metadataDAO;
+        this.schemaReferenceResolver = schemaReferenceResolver;
     }
 
     public WorkflowDef lookupForWorkflowDefinition(String name, Integer version) {
@@ -104,6 +108,7 @@ public class MetadataMapperService {
                                     return wd;
                                 });
 
+        schemaReferenceResolver.resolveWorkflowSchemas(workflowDefinition);
         workflowDefinition.collectTasks().forEach(this::populateWorkflowTaskWithDefinition);
         checkNotEmptyDefinitions(workflowDefinition);
 
@@ -113,6 +118,7 @@ public class MetadataMapperService {
     public WorkflowDef populateTaskDefinitions(WorkflowDef workflowDefinition) {
         Utils.checkNotNull(workflowDefinition, "workflowDefinition cannot be null");
         workflowDefinition.collectTasks().forEach(this::populateWorkflowTaskWithDefinition);
+        schemaReferenceResolver.resolveWorkflowSchemas(workflowDefinition);
         checkNotEmptyDefinitions(workflowDefinition);
         return workflowDefinition;
     }
@@ -132,6 +138,7 @@ public class MetadataMapperService {
                 }
                 workflowTask.setTaskDefinition(adHocDef);
             }
+            schemaReferenceResolver.resolveTaskSchemas(workflowTask.getTaskDefinition());
         }
         if (workflowTask.getType().equals(TaskType.SUB_WORKFLOW.name())) {
             populateVersionForSubWorkflow(workflowTask);

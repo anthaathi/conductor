@@ -44,6 +44,7 @@ import com.netflix.conductor.core.sync.local.LocalOnlyLock;
 import com.netflix.conductor.sqlite.dao.*;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteEventHandlerMetadataDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteMetadataDAO;
+import com.netflix.conductor.sqlite.dao.metadata.SqliteSchemaMetadataDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteTaskMetadataDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteWorkflowMetadataDAO;
 
@@ -118,8 +119,18 @@ public class SqliteConfiguration {
     public SqliteMetadataDAO sqliteMetadataDAO(
             SqliteTaskMetadataDAO taskMetadataDAO,
             SqliteWorkflowMetadataDAO workflowMetadataDAO,
-            SqliteEventHandlerMetadataDAO eventHandlerMetadataDAO) {
-        return new SqliteMetadataDAO(taskMetadataDAO, workflowMetadataDAO, eventHandlerMetadataDAO);
+            SqliteEventHandlerMetadataDAO eventHandlerMetadataDAO,
+            SqliteSchemaMetadataDAO schemaMetadataDAO) {
+        return new SqliteMetadataDAO(
+                taskMetadataDAO, workflowMetadataDAO, eventHandlerMetadataDAO, schemaMetadataDAO);
+    }
+
+    @Bean
+    @DependsOn({"flywayForPrimaryDb"})
+    public SqliteSchemaMetadataDAO sqliteSchemaMetadataDAO(
+            @Qualifier("sqliteRetryTemplate") RetryTemplate retryTemplate,
+            ObjectMapper objectMapper) {
+        return new SqliteSchemaMetadataDAO(retryTemplate, objectMapper, dataSource);
     }
 
     @Bean

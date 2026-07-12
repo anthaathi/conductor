@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDefSummary;
@@ -49,6 +50,16 @@ public interface MetadataDAO {
      * @param name Name of the task
      */
     void removeTaskDef(String name);
+
+    SchemaDef createSchema(SchemaDef schemaDef);
+
+    SchemaDef updateSchema(SchemaDef schemaDef);
+
+    Optional<SchemaDef> getSchema(String name, Integer version);
+
+    List<SchemaDef> getAllSchemas(boolean allVersions);
+
+    void removeSchema(String name, int version);
 
     /**
      * @param def workflow definition

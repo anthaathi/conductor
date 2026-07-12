@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.core.config.ConductorProperties;
@@ -57,6 +58,8 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
     private static final String ALL_TASK_DEFS = "TASK_DEFS";
     private static final String WORKFLOW_DEF_NAMES = "WORKFLOW_DEF_NAMES";
     private static final String WORKFLOW_DEF = "WORKFLOW_DEF";
+    private static final String SCHEMA_DEF_NAMES = "SCHEMA_DEF_NAMES";
+    private static final String SCHEMA_DEF = "SCHEMA_DEF";
     private static final String LATEST = "latest";
     private static final String className = RedisMetadataDAO.class.getSimpleName();
     private volatile Map<String, TaskDef> taskDefCache = new HashMap<>();
@@ -204,6 +207,90 @@ public class RedisMetadataDAO extends BaseDynoDAO implements MetadataDAO {
         }
         recordRedisDaoRequests("removeTaskDef");
         refreshTaskDefs();
+    }
+
+    @Override
+    public SchemaDef createSchema(SchemaDef schemaDef) {
+        String versionsKey = tenantScopedNsKey(SCHEMA_DEF, schemaDef.getName());
+        String version = String.valueOf(schemaDef.getVersion());
+        if (jedisProxy.hexists(versionsKey, version)) {
+            throw new ConflictException(
+                    "Schema with name %s and version %d already exists",
+                    schemaDef.getName(), schemaDef.getVersion());
+        }
+        String payload = toJson(schemaDef);
+        jedisProxy.hset(versionsKey, version, payload);
+        jedisProxy.sadd(tenantScopedNsKey(SCHEMA_DEF_NAMES), schemaDef.getName());
+        recordRedisDaoRequests("storeSchema");
+        recordRedisDaoPayloadSize("storeSchema", payload.length(), schemaDef.getName(), "n/a");
+        return schemaDef;
+    }
+
+    @Override
+    public SchemaDef updateSchema(SchemaDef schemaDef) {
+        String versionsKey = tenantScopedNsKey(SCHEMA_DEF, schemaDef.getName());
+        String version = String.valueOf(schemaDef.getVersion());
+        if (!jedisProxy.hexists(versionsKey, version)) {
+            throw new NotFoundException(
+                    "No such schema found by name: %s, version: %d",
+                    schemaDef.getName(), schemaDef.getVersion());
+        }
+        String payload = toJson(schemaDef);
+        jedisProxy.hset(versionsKey, version, payload);
+        recordRedisDaoRequests("storeSchema");
+        recordRedisDaoPayloadSize("storeSchema", payload.length(), schemaDef.getName(), "n/a");
+        return schemaDef;
+    }
+
+    @Override
+    public Optional<SchemaDef> getSchema(String name, Integer version) {
+        recordRedisDaoRequests("getSchema");
+        Map<String, String> versions = jedisProxy.hgetAll(tenantScopedNsKey(SCHEMA_DEF, name));
+        if (versions.isEmpty()) {
+            return Optional.empty();
+        }
+        String selectedVersion =
+                version == null
+                        ? versions.keySet().stream()
+                                .max(Comparator.comparingInt(Integer::parseInt))
+                                .orElse(null)
+                        : version.toString();
+        String payload = versions.get(selectedVersion);
+        return payload == null
+                ? Optional.empty()
+                : Optional.of(readValue(payload, SchemaDef.class));
+    }
+
+    @Override
+    public List<SchemaDef> getAllSchemas(boolean allVersions) {
+        recordRedisDaoRequests("getAllSchemas");
+        List<SchemaDef> schemas = new ArrayList<>();
+        for (String name : jedisProxy.smembers(tenantScopedNsKey(SCHEMA_DEF_NAMES))) {
+            if (allVersions) {
+                jedisProxy
+                        .hgetAll(tenantScopedNsKey(SCHEMA_DEF, name))
+                        .values()
+                        .forEach(value -> schemas.add(readValue(value, SchemaDef.class)));
+            } else {
+                getSchema(name, null).ifPresent(schemas::add);
+            }
+        }
+        schemas.sort(
+                Comparator.comparing(SchemaDef::getName).thenComparingInt(SchemaDef::getVersion));
+        return schemas;
+    }
+
+    @Override
+    public void removeSchema(String name, int version) {
+        String versionsKey = tenantScopedNsKey(SCHEMA_DEF, name);
+        if (jedisProxy.hdel(versionsKey, String.valueOf(version)) != 1L) {
+            throw new NotFoundException(
+                    "No such schema found by name: %s, version: %d", name, version);
+        }
+        if (jedisProxy.hgetAll(versionsKey).isEmpty()) {
+            jedisProxy.srem(tenantScopedNsKey(SCHEMA_DEF_NAMES), name);
+        }
+        recordRedisDaoRequests("removeSchema");
     }
 
     @Override

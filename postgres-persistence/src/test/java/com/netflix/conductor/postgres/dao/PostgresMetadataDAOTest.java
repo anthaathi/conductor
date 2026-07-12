@@ -13,6 +13,7 @@
 package com.netflix.conductor.postgres.dao;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,6 +23,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.builder.EqualsBuilder;
+import org.conductoross.conductor.core.tenant.TenantContext;
 import org.flywaydb.core.Flyway;
 import org.junit.Before;
 import org.junit.Rule;
@@ -35,11 +37,14 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import com.netflix.conductor.common.config.TestObjectMapperConfiguration;
+import com.netflix.conductor.common.metadata.SchemaDef;
 import com.netflix.conductor.common.metadata.events.EventHandler;
 import com.netflix.conductor.common.metadata.tasks.TaskDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef;
 import com.netflix.conductor.common.metadata.workflow.WorkflowDefSummary;
+import com.netflix.conductor.core.exception.ConflictException;
 import com.netflix.conductor.core.exception.NonTransientException;
+import com.netflix.conductor.core.exception.NotFoundException;
 import com.netflix.conductor.postgres.config.PostgresConfiguration;
 
 import static org.junit.Assert.assertEquals;
@@ -376,5 +381,189 @@ public class PostgresMetadataDAOTest {
         List<WorkflowDefSummary> empty = metadataDAO.getWorkflowVersions("nonexistent_workflow");
         assertNotNull(empty);
         assertTrue(empty.isEmpty());
+    }
+
+    // ---- SchemaDef operations ----
+
+    private Map<String, Object> buildJsonSchemaData() {
+        Map<String, Object> data = new HashMap<>();
+        data.put("$schema", "http://json-schema.org/draft-07/schema#");
+        data.put("type", "object");
+        Map<String, Object> properties = new HashMap<>();
+        Map<String, Object> orderId = new HashMap<>();
+        orderId.put("type", "string");
+        properties.put("orderId", orderId);
+        data.put("properties", properties);
+        data.put("required", Arrays.asList("orderId"));
+        return data;
+    }
+
+    @Test
+    public void testSchemaDefOperations() {
+        String name = "schema_ops_" + UUID.randomUUID();
+
+        SchemaDef v1 = new SchemaDef();
+        v1.setName(name);
+        v1.setVersion(1);
+        v1.setType(SchemaDef.Type.JSON);
+        v1.setData(buildJsonSchemaData());
+
+        SchemaDef v3 = new SchemaDef();
+        v3.setName(name);
+        v3.setVersion(3);
+        v3.setType(SchemaDef.Type.JSON);
+        v3.setData(buildJsonSchemaData());
+
+        metadataDAO.createSchema(v1);
+        metadataDAO.createSchema(v3);
+
+        // Exact version lookup
+        Optional<SchemaDef> found1 = metadataDAO.getSchema(name, 1);
+        assertTrue(found1.isPresent());
+        assertEquals(1, found1.get().getVersion());
+        assertEquals(name, found1.get().getName());
+        assertEquals(SchemaDef.Type.JSON, found1.get().getType());
+
+        // Latest lookup returns highest numeric version
+        Optional<SchemaDef> latest = metadataDAO.getSchema(name, null);
+        assertTrue(latest.isPresent());
+        assertEquals(3, latest.get().getVersion());
+
+        // Nested data preserved through round-trip
+        assertEquals(v1.getData(), found1.get().getData());
+
+        // All versions list (ordered by name ASC, version ASC)
+        List<SchemaDef> all = metadataDAO.getAllSchemas(true);
+        List<SchemaDef> mine =
+                all.stream().filter(s -> s.getName().equals(name)).collect(Collectors.toList());
+        assertEquals(2, mine.size());
+        assertEquals(1, mine.get(0).getVersion());
+        assertEquals(3, mine.get(1).getVersion());
+
+        // Latest-only list (grouped MAX(version))
+        List<SchemaDef> latestAll = metadataDAO.getAllSchemas(false);
+        List<SchemaDef> mineLatest =
+                latestAll.stream()
+                        .filter(s -> s.getName().equals(name))
+                        .collect(Collectors.toList());
+        assertEquals(1, mineLatest.size());
+        assertEquals(3, mineLatest.get(0).getVersion());
+
+        // Exact deletion: remove v3, v1 remains and becomes latest
+        metadataDAO.removeSchema(name, 3);
+        assertFalse(metadataDAO.getSchema(name, 3).isPresent());
+        assertTrue(metadataDAO.getSchema(name, 1).isPresent());
+        assertEquals(1, metadataDAO.getSchema(name, null).get().getVersion());
+    }
+
+    @Test
+    public void testSchemaDuplicateConflict() {
+        String name = "schema_dup_" + UUID.randomUUID();
+        SchemaDef schema = new SchemaDef();
+        schema.setName(name);
+        schema.setVersion(1);
+        schema.setType(SchemaDef.Type.JSON);
+        schema.setData(buildJsonSchemaData());
+
+        metadataDAO.createSchema(schema);
+
+        ConflictException ex =
+                assertThrows(ConflictException.class, () -> metadataDAO.createSchema(schema));
+        assertTrue(ex.getMessage().contains(name));
+        assertTrue(ex.getMessage().contains("already exists"));
+    }
+
+    @Test
+    public void testSchemaUpdateMissing() {
+        String name = "schema_upd_missing_" + UUID.randomUUID();
+        SchemaDef schema = new SchemaDef();
+        schema.setName(name);
+        schema.setVersion(1);
+        schema.setType(SchemaDef.Type.JSON);
+        schema.setData(buildJsonSchemaData());
+
+        NotFoundException ex =
+                assertThrows(NotFoundException.class, () -> metadataDAO.updateSchema(schema));
+        assertTrue(ex.getMessage().contains(name));
+        assertTrue(ex.getMessage().contains("No such schema"));
+    }
+
+    @Test
+    public void testSchemaRemoveMissing() {
+        String name = "schema_rm_missing_" + UUID.randomUUID();
+        NotFoundException ex =
+                assertThrows(NotFoundException.class, () -> metadataDAO.removeSchema(name, 1));
+        assertTrue(ex.getMessage().contains(name));
+    }
+
+    @Test
+    public void testSchemaUpdate() {
+        String name = "schema_update_" + UUID.randomUUID();
+        SchemaDef schema = new SchemaDef();
+        schema.setName(name);
+        schema.setVersion(1);
+        schema.setType(SchemaDef.Type.JSON);
+        schema.setData(buildJsonSchemaData());
+
+        metadataDAO.createSchema(schema);
+
+        // Update with new nested data
+        Map<String, Object> newData = new HashMap<>();
+        newData.put("$schema", "http://json-schema.org/draft-07/schema#");
+        newData.put("type", "object");
+        Map<String, Object> properties = new HashMap<>();
+        Map<String, Object> customerId = new HashMap<>();
+        customerId.put("type", "string");
+        properties.put("customerId", customerId);
+        newData.put("properties", properties);
+        newData.put("required", Arrays.asList("customerId"));
+        schema.setData(newData);
+
+        metadataDAO.updateSchema(schema);
+
+        SchemaDef found = metadataDAO.getSchema(name, 1).get();
+        assertEquals(newData, found.getData());
+    }
+
+    @Test
+    public void testSchemaTenantIsolation() {
+        String name = "schema_isolation_" + UUID.randomUUID();
+        String tenantA = "tenantA";
+        String tenantB = "tenantB";
+
+        SchemaDef schema = new SchemaDef();
+        schema.setName(name);
+        schema.setVersion(1);
+        schema.setType(SchemaDef.Type.JSON);
+        schema.setData(buildJsonSchemaData());
+
+        // Create same {name, version} in both tenants
+        TenantContext.runWithTenant(tenantA, () -> metadataDAO.createSchema(schema));
+        TenantContext.runWithTenant(tenantB, () -> metadataDAO.createSchema(schema));
+
+        // Each tenant sees only its own
+        TenantContext.runWithTenant(
+                tenantA, () -> assertTrue(metadataDAO.getSchema(name, 1).isPresent()));
+        TenantContext.runWithTenant(
+                tenantB, () -> assertTrue(metadataDAO.getSchema(name, 1).isPresent()));
+
+        // Default tenant does NOT see it
+        TenantContext.runWithTenant(
+                TenantContext.DEFAULT_TENANT_ID,
+                () -> assertTrue(metadataDAO.getSchema(name, 1).isEmpty()));
+
+        // Tenant A's latest-only list includes it, default does not
+        TenantContext.runWithTenant(
+                tenantA,
+                () ->
+                        assertTrue(
+                                metadataDAO.getAllSchemas(false).stream()
+                                        .anyMatch(s -> s.getName().equals(name))));
+        TenantContext.runWithTenant(
+                TenantContext.DEFAULT_TENANT_ID,
+                () ->
+                        assertTrue(
+                                metadataDAO.getAllSchemas(false).stream()
+                                        .noneMatch(s -> s.getName().equals(name))));
     }
 }

@@ -12,8 +12,13 @@
  */
 package com.netflix.conductor.cassandra.dao
 
+import org.conductoross.conductor.core.tenant.TenantContext
+
+import com.netflix.conductor.common.metadata.SchemaDef
 import com.netflix.conductor.common.metadata.tasks.TaskDef
 import com.netflix.conductor.common.metadata.workflow.WorkflowDef
+import com.netflix.conductor.core.exception.ConflictException
+import com.netflix.conductor.core.exception.NotFoundException
 
 import spock.lang.Subject
 
@@ -229,5 +234,131 @@ class CassandraMetadataDAOSpec extends CassandraSpec {
         then:
         ex = thrown(IllegalStateException.class)
         println(ex.message)
+    }
+
+    def "Schema CRUD, versioning and nested data"() {
+        given:
+        String name = "schema_crud"
+        Map<String, Object> data = [
+            type      : "object",
+            properties: [
+                orderId: [type: "string"],
+                nested : [type: "object", properties: [inner: [type: "integer"]]]
+            ],
+            required  : ["orderId"]
+        ]
+
+        when: 'create schema version 1'
+        metadataDAO.createSchema(
+                new SchemaDef(name: name, version: 1, type: SchemaDef.Type.JSON, data: data))
+
+        and: 'create a higher version'
+        metadataDAO.createSchema(
+                new SchemaDef(name: name, version: 2, type: SchemaDef.Type.JSON, data: data))
+
+        then: 'exact version lookup preserves nested data'
+        def exact = metadataDAO.getSchema(name, 1)
+        exact.present
+        exact.get().getName() == name
+        exact.get().getVersion() == 1
+        exact.get().getType() == SchemaDef.Type.JSON
+        exact.get().getData() == data
+
+        and: 'latest lookup returns the highest version'
+        def latest = metadataDAO.getSchema(name, null)
+        latest.present
+        latest.get().getVersion() == 2
+
+        and: 'list latest returns a single entry per name'
+        def latestList = metadataDAO.getAllSchemas(false)
+        latestList.size() == 1
+        latestList.get(0).getName() == name
+        latestList.get(0).getVersion() == 2
+
+        and: 'list all versions returns both, ordered by version'
+        def allList = metadataDAO.getAllSchemas(true)
+        allList.size() == 2
+        allList.get(0).getVersion() == 1
+        allList.get(1).getVersion() == 2
+
+        when: 'update version 1 with new data'
+        Map<String, Object> updatedData = [type: "object", properties: [:]]
+        metadataDAO.updateSchema(
+                new SchemaDef(name: name, version: 1, type: SchemaDef.Type.JSON, data: updatedData))
+        def afterUpdate = metadataDAO.getSchema(name, 1)
+
+        then: 'update persisted the new nested payload'
+        afterUpdate.present
+        afterUpdate.get().getData() == updatedData
+
+        when: 'delete exact version 1'
+        metadataDAO.removeSchema(name, 1)
+
+        then: 'version 1 is gone but version 2 remains'
+        !metadataDAO.getSchema(name, 1).present
+        metadataDAO.getSchema(name, 2).present
+        metadataDAO.getAllSchemas(true).size() == 1
+    }
+
+    def "Schema create rejects duplicate exact version with conflict"() {
+        given:
+        String name = "schema_conflict"
+        metadataDAO.createSchema(
+                new SchemaDef(name: name, version: 1, type: SchemaDef.Type.JSON, data: [type: "object"]))
+
+        when: 'create the same name/version again'
+        metadataDAO.createSchema(
+                new SchemaDef(name: name, version: 1, type: SchemaDef.Type.JSON, data: [type: "object"]))
+
+        then:
+        def ex = thrown(ConflictException.class)
+        ex.message.contains(name)
+    }
+
+    def "Schema update throws not found for missing version"() {
+        when:
+        metadataDAO.updateSchema(
+                new SchemaDef(name: "missing_schema", version: 1, type: SchemaDef.Type.JSON, data: [type: "object"]))
+
+        then:
+        thrown(NotFoundException.class)
+    }
+
+    def "Schema remove throws not found for missing version"() {
+        when:
+        metadataDAO.removeSchema("missing_schema", 9)
+
+        then:
+        thrown(NotFoundException.class)
+    }
+
+    def "Schema definitions are isolated per tenant"() {
+        given:
+        String name = "shared_schema"
+        SchemaDef acmeDef = new SchemaDef(
+                name: name, version: 1, type: SchemaDef.Type.JSON, data: [acme: true])
+        SchemaDef betaDef = new SchemaDef(
+                name: name, version: 1, type: SchemaDef.Type.JSON, data: [beta: true])
+
+        when: 'create the same name/version under two tenants'
+        withTenant("acme") { metadataDAO.createSchema(acmeDef) }
+        withTenant("beta") { metadataDAO.createSchema(betaDef) }
+
+        then: 'each tenant sees only its own definition'
+        withTenant("acme") { metadataDAO.getSchema(name, 1).get().getData() } == [acme: true]
+        withTenant("beta") { metadataDAO.getSchema(name, 1).get().getData() } == [beta: true]
+
+        and: 'a third tenant finds nothing'
+        !withTenant("gamma") { metadataDAO.getSchema(name, 1).isPresent() }
+        withTenant("gamma") { metadataDAO.getAllSchemas(true).isEmpty() }
+    }
+
+    private def withTenant(String tenantId, Closure closure) {
+        TenantContext.setTenantId(tenantId)
+        try {
+            return closure()
+        } finally {
+            TenantContext.unset()
+        }
     }
 }

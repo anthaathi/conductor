@@ -62,7 +62,11 @@ vi.mock("utils/constants/route", () => ({
     NAME: "/scheduleDef/:name",
     NEW: "/scheduleDef/new",
   },
-  SCHEMAS_URL: { BASE: "/schemas", EDIT: "/schemas/:id/edit" },
+  SCHEMAS_URL: {
+    BASE: "/schemas",
+    DEF: "/schemas/schemaDef",
+    EDIT: "/schemas/:schemaName/:version?",
+  },
   SECRETS_URL: { BASE: "/secrets" },
   AGENT_DEFINITION_URL: { BASE: "/agents" },
   AGENT_EXECUTIONS_URL: {
@@ -114,6 +118,9 @@ vi.mock("pages/creatorFlags/CreatorFlags", () => ({
 vi.mock("pages/definition/task", () => ({
   TaskDefinition: () => ({ type: "TaskDefinition" }),
 }));
+vi.mock("pages/definition/schema", () => ({
+  SchemaDefinition: () => ({ type: "SchemaDefinition" }),
+}));
 vi.mock("pages/definition/WorkflowDefinition", () => ({
   default: () => ({ type: "WorkflowDefinition" }),
 }));
@@ -121,6 +128,7 @@ vi.mock("pages/definitions", () => ({
   EventHandler: () => ({ type: "EventHandler" }),
   Schedules: () => ({ type: "Schedules" }),
   Task: () => ({ type: "Task" }),
+  Schema: () => ({ type: "Schema" }),
   Workflow: () => ({ type: "Workflow" }),
 }));
 vi.mock("pages/error/ErrorPage", () => ({
@@ -361,6 +369,28 @@ describe("router (OSS)", () => {
       );
       expect(tenantsRoute).toBeDefined();
       expect(tenantsRoute?.element).toBeDefined();
+    });
+
+    it("should include /schemas base, def, and edit routes", () => {
+      const routes = getRoutes();
+      const allRoutes = flattenRoutes(routes);
+
+      const schemaBase = allRoutes.find(
+        (route) => route.path === "/schemas",
+      );
+      const schemaDef = allRoutes.find(
+        (route) => route.path === "/schemas/schemaDef",
+      );
+      const schemaEdit = allRoutes.find((route) =>
+        route.path?.includes("/schemas/:schemaName/:version?"),
+      );
+
+      expect(schemaBase).toBeDefined();
+      expect(schemaBase?.element).toBeDefined();
+      expect(schemaDef).toBeDefined();
+      expect(schemaDef?.element).toBeDefined();
+      expect(schemaEdit).toBeDefined();
+      expect(schemaEdit?.element).toBeDefined();
     });
 
     it("should have kitchen sink development routes with correct elements", () => {

@@ -97,8 +97,19 @@ public class MetadataServiceTest {
                             invocation ->
                                     taskDefinitions.get(invocation.getArgument(0, String.class)));
 
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            org.conductoross.conductor.common.JsonSchemaValidator validator =
+                    new org.conductoross.conductor.common.JsonSchemaValidator(objectMapper);
             return new MetadataServiceImpl(
-                    metadataDAO, eventHandlerDAO, new MetadataChangeListenerStub(), properties);
+                    metadataDAO,
+                    eventHandlerDAO,
+                    new MetadataChangeListenerStub(),
+                    properties,
+                    objectMapper,
+                    validator,
+                    new org.conductoross.conductor.core.schema.SchemaReferenceResolver(
+                            metadataDAO));
         }
 
         private List<WorkflowDef> mockWorkflowDefs() {
