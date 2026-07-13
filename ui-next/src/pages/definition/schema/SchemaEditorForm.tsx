@@ -51,7 +51,11 @@ type Props = {
 
 export const SchemaEditorForm = ({ initialData, onSaved }: Props) => {
   const [name, setName] = useState(initialData?.name ?? "");
-  const [version, setVersion] = useState(initialData?.version ?? 1);
+  // Editing is append-only: seed the form with the next version instead of mutating
+  // the registered version that supplied the initial schema contents.
+  const [version, setVersion] = useState(
+    initialData ? initialData.version + 1 : 1,
+  );
   const [type, setType] = useState<SchemaDefinition["type"]>(
     initialData?.type ?? "JSON",
   );
@@ -73,7 +77,7 @@ export const SchemaEditorForm = ({ initialData, onSaved }: Props) => {
   useEffect(() => {
     if (!initialData) return;
     setName(initialData.name);
-    setVersion(initialData.version);
+    setVersion(initialData.version + 1);
     setType(initialData.type);
     setExternalRef(initialData.externalRef ?? "");
     setDataText(
@@ -131,10 +135,10 @@ export const SchemaEditorForm = ({ initialData, onSaved }: Props) => {
     else payload.externalRef = externalRef.trim();
     try {
       const result = await fetchWithContext(
-        initialData ? "/schema" : `/schema?overwrite=${overwrite}`,
+        `/schema?overwrite=${overwrite}`,
         fetchContextNonHook(),
         {
-          method: initialData ? "PUT" : "POST",
+          method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         },

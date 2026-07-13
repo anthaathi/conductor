@@ -153,7 +153,7 @@ describe("SchemaEditorForm", () => {
     });
   });
 
-  it("calls PUT /schema on edit", async () => {
+  it("registers the next version instead of overwriting the edited version", async () => {
     const initial: SchemaDefinition = {
       name: "OrderInput",
       version: 1,
@@ -165,9 +165,14 @@ describe("SchemaEditorForm", () => {
       updateTime: 0,
       tags: [],
     };
+    const versionTwo = { ...VALID_SCHEMA_RESPONSE, version: 2 };
+    mocks.fetchWithContext.mockResolvedValue(versionTwo);
 
-    render(<SchemaEditorForm initialData={initial} onSaved={mocks.onSaved} />, { wrapper: Provider });
+    render(<SchemaEditorForm initialData={initial} onSaved={mocks.onSaved} />, {
+      wrapper: Provider,
+    });
 
+    expect(screen.getByLabelText(/Version/)).toHaveValue(2);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -175,8 +180,10 @@ describe("SchemaEditorForm", () => {
     });
 
     const [path, , params] = mocks.fetchWithContext.mock.calls[0];
-    expect(path).toBe("/schema");
-    expect(params.method).toBe("PUT");
+    expect(path).toBe("/schema?overwrite=false");
+    expect(params.method).toBe("POST");
+    expect(JSON.parse(params.body).version).toBe(2);
+    expect(mocks.onSaved).toHaveBeenCalledWith(versionTwo);
   });
 
   it("requires externalRef for non-JSON schema types and omits data", async () => {
@@ -193,7 +200,9 @@ describe("SchemaEditorForm", () => {
       tags: [],
     };
 
-    render(<SchemaEditorForm initialData={initial} onSaved={mocks.onSaved} />, { wrapper: Provider });
+    render(<SchemaEditorForm initialData={initial} onSaved={mocks.onSaved} />, {
+      wrapper: Provider,
+    });
 
     // The Monaco editor is hidden for external schema types.
     expect(screen.queryByTestId("schema-json-editor")).toBeNull();
@@ -220,11 +229,12 @@ describe("SchemaEditorForm", () => {
     });
 
     const [path, , params] = mocks.fetchWithContext.mock.calls[0];
-    expect(path).toBe("/schema");
+    expect(path).toBe("/schema?overwrite=false");
     const body = JSON.parse(params.body);
     expect(body.externalRef).toBe("https://example.com/schema.avsc");
     expect(body.data).toBeUndefined();
     expect(body.type).toBe("AVRO");
+    expect(body.version).toBe(2);
   });
 
   it("imports valid sample JSON and generates a schema", async () => {
