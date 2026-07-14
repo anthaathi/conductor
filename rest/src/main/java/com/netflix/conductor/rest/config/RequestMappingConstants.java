@@ -29,4 +29,6 @@ public interface RequestMappingConstants {
     String SECRETS = API_PREFIX + "secrets";
     String SCHEMA = API_PREFIX + "schema";
     String TENANTS = API_PREFIX + "tenants";
+    String FORMS = API_PREFIX + "forms";
+    String HUMAN = API_PREFIX + "human";
 }

@@ -36,6 +36,7 @@ import org.springframework.retry.policy.SimpleRetryPolicy;
 import org.springframework.retry.support.RetryTemplate;
 
 import com.netflix.conductor.mysql.dao.MySQLExecutionDAO;
+import com.netflix.conductor.mysql.dao.MySQLFormDefinitionDAO;
 import com.netflix.conductor.mysql.dao.MySQLMetadataDAO;
 import com.netflix.conductor.mysql.dao.MySQLQueueDAO;
 
@@ -66,6 +67,15 @@ public class MySQLConfiguration {
             DataSource dataSource,
             MySQLProperties properties) {
         return new MySQLMetadataDAO(retryTemplate, objectMapper, dataSource, properties);
+    }
+
+    @Bean
+    @DependsOn({"flyway", "flywayInitializer"})
+    public MySQLFormDefinitionDAO mySqlFormDefinitionDAO(
+            @Qualifier("mysqlRetryTemplate") RetryTemplate retryTemplate,
+            ObjectMapper objectMapper,
+            DataSource dataSource) {
+        return new MySQLFormDefinitionDAO(retryTemplate, objectMapper, dataSource);
     }
 
     @Bean

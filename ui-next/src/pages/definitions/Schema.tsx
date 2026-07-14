@@ -1,5 +1,9 @@
 import { Box, FormControlLabel, Switch, Tooltip } from "@mui/material";
-import { Eye as PreviewIcon, Trash as DeleteIcon } from "@phosphor-icons/react";
+import {
+  ArrowClockwise as RefreshIcon,
+  Eye as PreviewIcon,
+  Trash as DeleteIcon,
+} from "@phosphor-icons/react";
 import { Button, DataTable, IconButton, NavLink, Paper } from "components";
 import { ColumnCustomType } from "components/ui/DataTable/types";
 import ConfirmChoiceDialog from "components/ui/dialogs/ConfirmChoiceDialog";
@@ -61,9 +65,7 @@ const Schema = () => {
     enabled: allVersions,
   });
   const data = (allVersions ? allQuery.data : latestQuery.data) ?? [];
-  const isFetching = allVersions
-    ? allQuery.isFetching
-    : latestQuery.isFetching;
+  const isFetching = allVersions ? allQuery.isFetching : latestQuery.isFetching;
   const refetch = allVersions ? allQuery.refetch : latestQuery.refetch;
 
   const tableData = useMemo(
@@ -82,6 +84,7 @@ const Schema = () => {
         id: "name",
         name: "name",
         label: "Name",
+        minWidth: "240px",
         renderer: (name: string, row: SchemaDefinition) => (
           <NavLink
             path={`${SCHEMAS_URL.BASE}/${encodeURIComponent(name)}/${row.version}`}
@@ -127,7 +130,7 @@ const Schema = () => {
       {
         id: "updateTime",
         name: "updateTime",
-        label: "Updated time",
+        label: "Last updated",
         type: ColumnCustomType.DATE,
         tooltip: "Schema updated time",
       },
@@ -254,16 +257,13 @@ const Schema = () => {
         <Paper variant="outlined">
           <Header loading={isFetching} />
           <DataTable
-            localStorageKey="schemasTable"
+            localStorageKey="schemasTableV2"
             quickSearchEnabled
             quickSearchPlaceholder="Search schemas"
             defaultShowColumns={[
               "name",
               "version",
               "type",
-              "createdBy",
-              "createTime",
-              "updatedBy",
               "updateTime",
               "actions",
             ]}
@@ -287,6 +287,7 @@ const Schema = () => {
                   variant="text"
                   color="inherit"
                   size="small"
+                  startIcon={<RefreshIcon />}
                   key="refresh"
                   onClick={() => refetch()}
                 >

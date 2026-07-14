@@ -339,6 +339,7 @@ export interface WorkflowDependencies {
   integrationNames: string[];
   promptNames: string[];
   userFormsNameVersion: Array<{ name: string; version?: string }>;
+  formsIdVersion: Array<{ id: string; version?: string }>;
   schemas: Array<{ name: string; version?: string }>;
   secrets: string[];
   env: string[];

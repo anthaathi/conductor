@@ -173,50 +173,83 @@ export const SchemaEditorForm = ({ initialData, onSaved }: Props) => {
         </Alert>
       )}
 
-      {/* Metadata fields */}
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <ConductorInput
-            label="Name"
-            value={name}
-            disabled={Boolean(initialData)}
-            onTextInputChange={setName}
-            required
-            fullWidth
-          />
+      {initialData ? (
+        <Grid container spacing={3} sx={{ width: "100%" }} pt={2}>
+          <Grid size={{ xs: 12, md: 6 }}>
+            <ConductorInput label="Name" value={name} disabled fullWidth />
+          </Grid>
+          <Grid size={{ xs: 6, md: 2 }}>
+            <ConductorInput
+              label="Version"
+              value={version}
+              disabled
+              fullWidth
+            />
+          </Grid>
+          <Grid size={{ xs: 6, md: 4 }}>
+            <ConductorSelect
+              label="Type"
+              value={type}
+              onTextInputChange={(value) => {
+                if (
+                  value === "JSON" ||
+                  value === "AVRO" ||
+                  value === "PROTOBUF"
+                ) {
+                  setType(value);
+                }
+              }}
+              fullWidth
+            >
+              <MenuItem value="JSON">JSON</MenuItem>
+              <MenuItem value="AVRO">AVRO</MenuItem>
+              <MenuItem value="PROTOBUF">PROTOBUF</MenuItem>
+            </ConductorSelect>
+          </Grid>
         </Grid>
-        <Grid size={{ xs: 6, md: 2 }}>
-          <ConductorInput
-            label="Version"
-            type="number"
-            value={version}
-            disabled={Boolean(initialData)}
-            onTextInputChange={(value) => setVersion(Number(value))}
-            required
-            fullWidth
-          />
+      ) : (
+        <Grid container spacing={2}>
+          <Grid size={{ xs: 12, md: 6 }}>
+            <ConductorInput
+              label="Name"
+              value={name}
+              onTextInputChange={setName}
+              required
+              fullWidth
+            />
+          </Grid>
+          <Grid size={{ xs: 6, md: 2 }}>
+            <ConductorInput
+              label="Version"
+              type="number"
+              value={version}
+              onTextInputChange={(value) => setVersion(Number(value))}
+              required
+              fullWidth
+            />
+          </Grid>
+          <Grid size={{ xs: 6, md: 4 }}>
+            <ConductorSelect
+              label="Type"
+              value={type}
+              onTextInputChange={(value) => {
+                if (
+                  value === "JSON" ||
+                  value === "AVRO" ||
+                  value === "PROTOBUF"
+                ) {
+                  setType(value);
+                }
+              }}
+              fullWidth
+            >
+              <MenuItem value="JSON">JSON</MenuItem>
+              <MenuItem value="AVRO">AVRO</MenuItem>
+              <MenuItem value="PROTOBUF">PROTOBUF</MenuItem>
+            </ConductorSelect>
+          </Grid>
         </Grid>
-        <Grid size={{ xs: 6, md: 4 }}>
-          <ConductorSelect
-            label="Type"
-            value={type}
-            onTextInputChange={(value) => {
-              if (
-                value === "JSON" ||
-                value === "AVRO" ||
-                value === "PROTOBUF"
-              ) {
-                setType(value);
-              }
-            }}
-            fullWidth
-          >
-            <MenuItem value="JSON">JSON</MenuItem>
-            <MenuItem value="AVRO">AVRO</MenuItem>
-            <MenuItem value="PROTOBUF">PROTOBUF</MenuItem>
-          </ConductorSelect>
-        </Grid>
-      </Grid>
+      )}
 
       {type === "JSON" ? (
         <Stack spacing={1.5}>
@@ -300,7 +333,7 @@ export const SchemaEditorForm = ({ initialData, onSaved }: Props) => {
           disabled={disabled}
           onClick={() => save(false)}
         >
-          Save
+          {initialData ? `Create version ${version}` : "Register schema"}
         </Button>
         {conflict && (
           <Button

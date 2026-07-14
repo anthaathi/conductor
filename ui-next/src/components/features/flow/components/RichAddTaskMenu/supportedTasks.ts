@@ -23,6 +23,13 @@ export const SYSTEM_TASKS: BaseTaskMenuItem[] = [
     category: "System",
   },
   {
+    name: "User Task",
+    description:
+      "Wait for a person or group to complete an assigned form or approval.",
+    type: TaskType.HUMAN,
+    category: "System",
+  },
+  {
     name: "HTTP Task",
     type: TaskType.HTTP,
     description: "Call an API / Microservice.",

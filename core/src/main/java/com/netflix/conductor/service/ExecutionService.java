@@ -340,6 +340,21 @@ public class ExecutionService {
         return executionDAOFacade.getTask(taskId);
     }
 
+    /**
+     * Persists mutable Human task input/output state without completing or failing the workflow
+     * task.
+     */
+    public void updateTaskData(Task task) {
+        TaskModel taskModel = executionDAOFacade.getTaskModel(task.getTaskId());
+        if (taskModel == null) {
+            throw new NotFoundException("No such task found by taskId: %s", task.getTaskId());
+        }
+        taskModel.setInputData(task.getInputData());
+        taskModel.setOutputData(task.getOutputData());
+        taskModel.setUpdateTime(System.currentTimeMillis());
+        executionDAOFacade.updateTask(taskModel);
+    }
+
     public Task getPendingTaskForWorkflow(String taskReferenceName, String workflowId) {
         List<TaskModel> tasks = executionDAOFacade.getTaskModelsForWorkflow(workflowId);
         Stream<TaskModel> taskStream =

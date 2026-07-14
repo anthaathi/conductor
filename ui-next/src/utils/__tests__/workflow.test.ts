@@ -9,6 +9,7 @@ describe("scanTasksForDependenciesInWorkflow", () => {
     expect(result).toEqual({
       integrationNames: [],
       promptNames: [],
+      formsIdVersion: [],
       userFormsNameVersion: [],
       schemas: [],
       secrets: [],
@@ -39,23 +40,21 @@ describe("scanTasksForDependenciesInWorkflow", () => {
     expect(result.env).toContain("${workflow.env.MY_ENV}");
   });
 
-  it("should extract user form name/version from human tasks", () => {
+  it("should extract form id/version from human tasks", () => {
     const workflow = {
       tasks: [
         {
           type: "HUMAN",
           inputParameters: {
             __humanTaskDefinition: {
-              userFormTemplate: { name: "formA", version: 2 },
+              form: { id: "formA", version: 2 },
             },
           },
         },
       ],
     };
     const result = scanTasksForDependenciesInWorkflow(workflow as any);
-    expect(result.userFormsNameVersion).toEqual([
-      { name: "formA", version: "2" },
-    ]);
+    expect(result.formsIdVersion).toEqual([{ id: "formA", version: "2" }]);
   });
 
   it("should extract schemas from task definitions", () => {
@@ -101,14 +100,14 @@ describe("scanTasksForDependenciesInWorkflow", () => {
     expect(result.workflowVersion).toBe(3);
   });
 
-  it("should deduplicate user forms and schemas by name/version", () => {
+  it("should deduplicate forms and schemas by id/version", () => {
     const workflow = {
       tasks: [
         {
           type: "HUMAN",
           inputParameters: {
             __humanTaskDefinition: {
-              userFormTemplate: { name: "formA", version: 1 },
+              form: { id: "formA", version: 1 },
             },
           },
         },
@@ -116,7 +115,7 @@ describe("scanTasksForDependenciesInWorkflow", () => {
           type: "HUMAN",
           inputParameters: {
             __humanTaskDefinition: {
-              userFormTemplate: { name: "formA", version: 1 },
+              form: { id: "formA", version: 1 },
             },
           },
         },
@@ -137,9 +136,7 @@ describe("scanTasksForDependenciesInWorkflow", () => {
       ],
     };
     const result = scanTasksForDependenciesInWorkflow(workflow as any);
-    expect(result.userFormsNameVersion).toEqual([
-      { name: "formA", version: "1" },
-    ]);
+    expect(result.formsIdVersion).toEqual([{ id: "formA", version: "1" }]);
     expect(result.schemas).toEqual([{ name: "schemaA", version: "1" }]);
   });
 });

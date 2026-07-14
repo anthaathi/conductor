@@ -495,6 +495,7 @@ export const generateHumanTask: GenerateTaskFn<HumanTaskDef> = ({
   ...nameGenerator("human"),
   inputParameters: {
     __humanTaskDefinition: {
+      displayName: "User Task",
       assignmentCompletionStrategy: AssignmentCompletionStrategy.LEAVE_OPEN,
       assignments: [],
     },

@@ -64,6 +64,7 @@ const OSS_QUICK_ADD_TYPES: TaskType[] = [
   // row 3
   TaskType.SUB_WORKFLOW,
   TaskType.START_WORKFLOW,
+  TaskType.HUMAN,
   TaskType.TERMINATE,
   TaskType.INLINE,
 ];

@@ -209,11 +209,11 @@ export function useFetch<T = any>(
 
 export function useAuthHeaders(): AuthHeaders {
   const accessToken = getAccessToken();
-  if (accessToken) {
-    return { [AUTH_HEADER_NAME]: accessToken };
-  }
 
-  return {};
+  return useMemo(
+    () => (accessToken ? { [AUTH_HEADER_NAME]: accessToken } : {}),
+    [accessToken],
+  );
 }
 
 export function useWorkflowSearch<T = any>(

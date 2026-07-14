@@ -7,7 +7,7 @@ export * from "./EventTaskForm";
 export * from "./GetDocumentTaskForm";
 export * from "./GetWorkflowTaskForm";
 export * from "./HTTPTaskForm";
-// HumanTaskForm moved to enterprise/plugins/human-tasks/components/HumanTaskForm
+export * from "./HumanTaskForm";
 export * from "./KafkaTaskForm";
 export * from "./INLINETaskForm";
 export * from "./JDBCTaskForm";

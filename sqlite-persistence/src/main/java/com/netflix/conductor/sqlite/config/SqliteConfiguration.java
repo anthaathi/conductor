@@ -43,6 +43,7 @@ import com.netflix.conductor.core.sync.Lock;
 import com.netflix.conductor.core.sync.local.LocalOnlyLock;
 import com.netflix.conductor.sqlite.dao.*;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteEventHandlerMetadataDAO;
+import com.netflix.conductor.sqlite.dao.metadata.SqliteFormDefinitionDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteMetadataDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteSchemaMetadataDAO;
 import com.netflix.conductor.sqlite.dao.metadata.SqliteTaskMetadataDAO;
@@ -131,6 +132,14 @@ public class SqliteConfiguration {
             @Qualifier("sqliteRetryTemplate") RetryTemplate retryTemplate,
             ObjectMapper objectMapper) {
         return new SqliteSchemaMetadataDAO(retryTemplate, objectMapper, dataSource);
+    }
+
+    @Bean
+    @DependsOn({"flywayForPrimaryDb"})
+    public SqliteFormDefinitionDAO sqliteFormDefinitionDAO(
+            @Qualifier("sqliteRetryTemplate") RetryTemplate retryTemplate,
+            ObjectMapper objectMapper) {
+        return new SqliteFormDefinitionDAO(retryTemplate, objectMapper, dataSource);
     }
 
     @Bean

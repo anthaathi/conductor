@@ -36,6 +36,9 @@ import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.EVENT_HANDLER_NAME_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.FILE_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.FILE_JSON_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FORM_ID_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FORM_JSON_KEY;
+import static com.netflix.conductor.cassandra.util.Constants.FORM_VERSION_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.HANDLERS_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.MESSAGE_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.PAYLOAD_KEY;
@@ -46,6 +49,7 @@ import static com.netflix.conductor.cassandra.util.Constants.SHARD_ID_KEY;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_EXECUTIONS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_EVENT_HANDLERS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_FILE_METADATA;
+import static com.netflix.conductor.cassandra.util.Constants.TABLE_FORM_DEFINITIONS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_SCHEMA_DEFS;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_SCHEMA_DEFS_INDEX;
 import static com.netflix.conductor.cassandra.util.Constants.TABLE_TASK_DEFS;
@@ -156,6 +160,7 @@ public abstract class CassandraBaseDAO {
                 session.execute(getCreateEventExecutionsTableStatement());
                 session.execute(getCreateTenantsTableStatement());
                 session.execute(getCreateFileMetadataTableStatement());
+                session.execute(getCreateFormDefinitionsTableStatement());
                 LOGGER.info(
                         "{} initialization complete! Tables created!", getClass().getSimpleName());
                 initialized = true;
@@ -164,6 +169,16 @@ public abstract class CassandraBaseDAO {
             LOGGER.error("Error initializing and setting up keyspace and table in cassandra", e);
             throw e;
         }
+    }
+
+    private String getCreateFormDefinitionsTableStatement() {
+        return SchemaBuilder.createTable(properties.getKeyspace(), TABLE_FORM_DEFINITIONS)
+                .ifNotExists()
+                .addPartitionKey(TENANT_ID_KEY, DataType.text())
+                .addClusteringColumn(FORM_ID_KEY, DataType.text())
+                .addClusteringColumn(FORM_VERSION_KEY, DataType.cint())
+                .addColumn(FORM_JSON_KEY, DataType.text())
+                .getQueryString();
     }
 
     private String getCreateTenantsTableStatement() {

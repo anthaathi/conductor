@@ -15,12 +15,12 @@ window.conductor = {
   TASK_INDEXING: false,
   SHOW_EVENT_MONITOR: true,
   ENABLE_DARK_MODE_TOGGLE: true,
+  HUMAN_TASK: true,
 
   // Enterprise Features - DISABLED for OSS
   TAG_VISIBILITY: false,
   WORKFLOW_INTROSPECTION: false,
   WORKFLOW_SUMMARIZE: false,
-  HUMAN_TASK: false,
   INTEGRATIONS: false,
   SECRETS: false,
   WEBHOOKS: false,

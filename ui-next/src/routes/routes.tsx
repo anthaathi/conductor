@@ -47,12 +47,20 @@ import { EventMonitor } from "pages/eventMonitor/EventMonitor";
 import { EventMonitorDetail } from "pages/eventMonitor/EventMonitorDetail/EventMonitorDetail";
 import { Tenants } from "pages/tenant";
 import { SchedulerExecutions, WorkflowSearch } from "pages/executions";
+import { FormEditorPage } from "pages/forms/FormEditorPage";
+import { FormsPage } from "pages/forms/FormsPage";
+import { FormPreviewPage } from "pages/forms/FormPreviewPage";
+import { AllTasksPage } from "pages/human/AllTasksPage";
+import { MyTasksPage } from "pages/human/MyTasksPage";
+import { TaskPage as HumanTaskPage } from "pages/human/TaskPage";
 import { pluginRegistry } from "plugins/registry";
 import { RouteObject } from "react-router-dom";
 import { featureFlags, FEATURES } from "utils";
 import {
   API_REFERENCE_URL,
   EVENT_HANDLERS_URL,
+  FORMS_URL,
+  HUMAN_TASK_URL,
   EVENT_MONITOR_URL,
   NEW_TASK_DEF_URL,
   RUN_WORKFLOW_URL,
@@ -226,6 +234,18 @@ const getCoreAuthenticatedRoutes = () => [
     path: "/flags",
     element: <CreatorFlags />,
   },
+
+  ...(featureFlags.isEnabled(FEATURES.HUMAN_TASK)
+    ? [
+        { path: FORMS_URL.BASE, element: <FormsPage /> },
+        { path: FORMS_URL.NEW, element: <FormEditorPage /> },
+        { path: FORMS_URL.PREVIEW, element: <FormPreviewPage /> },
+        { path: FORMS_URL.ID_VERSION, element: <FormEditorPage /> },
+        { path: HUMAN_TASK_URL.MY_TASKS, element: <MyTasksPage /> },
+        { path: HUMAN_TASK_URL.ALL_TASKS, element: <AllTasksPage /> },
+        { path: HUMAN_TASK_URL.TASK_ID, element: <HumanTaskPage /> },
+      ]
+    : []),
 
   // Embedded AgentSpan pages (registered only when AGENTSPAN_ENABLED, i.e.
   // the server's conductor.integrations.ai.enabled is true).

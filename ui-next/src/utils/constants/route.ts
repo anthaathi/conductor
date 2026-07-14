@@ -109,14 +109,19 @@ export const SECRETS_URL = {
 
 export const RUN_WORKFLOW_URL = "/runWorkflow";
 
+export const FORMS_URL = {
+  BASE: "/forms",
+  NEW: "/forms/new",
+  ID_VERSION: "/forms/:formId/:version?",
+  PREVIEW: "/forms/:formId/:version/preview",
+};
+
 export const HUMAN_TASK_URL = {
   BASE: "/human",
-  LIST: "/human/tasks",
-  TEMPLATES: "/human/templates",
-  TEMPLATES_NAME_VERSION: "/human/templates/:templateName/:version?",
+  MY_TASKS: "/human/my-tasks",
+  ALL_TASKS: "/human/all-tasks",
   TASK: "/human/task",
   TASK_ID: "/human/task/:taskId?",
-  TASK_INBOX: "/human/task-inbox",
 };
 
 export const SCHEMAS_URL = {

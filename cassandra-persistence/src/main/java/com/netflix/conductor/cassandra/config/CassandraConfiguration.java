@@ -25,12 +25,14 @@ import com.netflix.conductor.cassandra.config.cache.CacheableEventHandlerDAO;
 import com.netflix.conductor.cassandra.config.cache.CacheableMetadataDAO;
 import com.netflix.conductor.cassandra.dao.CassandraEventHandlerDAO;
 import com.netflix.conductor.cassandra.dao.CassandraExecutionDAO;
+import com.netflix.conductor.cassandra.dao.CassandraFormDefinitionDAO;
 import com.netflix.conductor.cassandra.dao.CassandraMetadataDAO;
 import com.netflix.conductor.cassandra.dao.CassandraPollDataDAO;
 import com.netflix.conductor.cassandra.dao.CassandraTenantDAO;
 import com.netflix.conductor.cassandra.util.Statements;
 import com.netflix.conductor.dao.EventHandlerDAO;
 import com.netflix.conductor.dao.ExecutionDAO;
+import com.netflix.conductor.dao.FormDefinitionDAO;
 import com.netflix.conductor.dao.MetadataDAO;
 import com.netflix.conductor.dao.QueueDAO;
 
@@ -90,6 +92,12 @@ public class CassandraConfiguration {
         CassandraMetadataDAO cassandraMetadataDAO =
                 new CassandraMetadataDAO(session, objectMapper, properties, statements);
         return new CacheableMetadataDAO(cassandraMetadataDAO, properties, cacheManager);
+    }
+
+    @Bean
+    public FormDefinitionDAO cassandraFormDefinitionDAO(
+            Session session, ObjectMapper objectMapper, CassandraProperties properties) {
+        return new CassandraFormDefinitionDAO(session, objectMapper, properties);
     }
 
     @Bean

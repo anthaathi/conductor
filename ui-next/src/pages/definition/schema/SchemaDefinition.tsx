@@ -24,9 +24,7 @@ export const SchemaDefinition = () => {
     enabled: !createMode,
   });
 
-  const title = createMode
-    ? "Register Schema"
-    : `${decodedName}:${data?.version ?? version}`;
+  const title = createMode ? "Register schema" : decodedName;
 
   if (!createMode && isLoading) {
     return (
@@ -47,13 +45,16 @@ export const SchemaDefinition = () => {
             title={title}
             breadcrumbItems={[
               { label: "Schemas", to: SCHEMAS_URL.BASE },
-              { label: createMode ? "Register" : decodedName, to: SCHEMAS_URL.BASE },
+              {
+                label: createMode ? "Register" : decodedName,
+                to: SCHEMAS_URL.BASE,
+              },
             ]}
           />
         }
       >
         <Paper variant="outlined" sx={{ borderRadius: 0 }}>
-          <Box sx={{ p: { xs: 2, md: 4 } }}>
+          <Box sx={{ height: "100%", padding: 6 }}>
             <SchemaEditorForm
               initialData={createMode ? undefined : data}
               onSaved={(saved) => {

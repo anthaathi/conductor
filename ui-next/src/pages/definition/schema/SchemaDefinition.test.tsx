@@ -73,7 +73,7 @@ describe("SchemaEditorForm", () => {
     mocks.fetchWithContext.mockResolvedValue(VALID_SCHEMA_RESPONSE);
   });
 
-  it("keeps invalid JSON visible and disables Save", () => {
+  it("keeps invalid JSON visible and disables registration", () => {
     render(<SchemaEditorForm onSaved={mocks.onSaved} />, { wrapper: Provider });
 
     fireEvent.change(screen.getByLabelText(/Name/), {
@@ -86,10 +86,9 @@ describe("SchemaEditorForm", () => {
     // Invalid text is preserved in the editor.
     expect(editor).toHaveValue("{ not valid json");
     // Save is disabled while the JSON is invalid.
-    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
-      "disabled",
-      true,
-    );
+    expect(
+      screen.getByRole("button", { name: "Register schema" }),
+    ).toHaveProperty("disabled", true);
   });
 
   it("calls POST /schema?overwrite=false with parsed data on create", async () => {
@@ -102,7 +101,7 @@ describe("SchemaEditorForm", () => {
       target: { value: '{"type":"object","properties":{}}' },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register schema" }));
 
     await waitFor(() => {
       expect(mocks.fetchWithContext).toHaveBeenCalledTimes(1);
@@ -130,7 +129,7 @@ describe("SchemaEditorForm", () => {
     fireEvent.change(screen.getByLabelText(/Name/), {
       target: { value: "OrderInput" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register schema" }));
 
     await waitFor(() => {
       expect(
@@ -172,8 +171,11 @@ describe("SchemaEditorForm", () => {
       wrapper: Provider,
     });
 
-    expect(screen.getByLabelText(/Version/)).toHaveValue(2);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("OrderInput");
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.getByLabelText("Version")).toHaveValue("2");
+    expect(screen.getByLabelText("Version")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create version 2" }));
 
     await waitFor(() => {
       expect(mocks.fetchWithContext).toHaveBeenCalledTimes(1);
@@ -208,21 +210,19 @@ describe("SchemaEditorForm", () => {
     expect(screen.queryByTestId("schema-json-editor")).toBeNull();
 
     // Save is disabled while externalRef is empty.
-    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
-      "disabled",
-      true,
-    );
+    expect(
+      screen.getByRole("button", { name: "Create version 2" }),
+    ).toHaveProperty("disabled", true);
 
     fireEvent.change(screen.getByLabelText(/External reference/), {
       target: { value: "https://example.com/schema.avsc" },
     });
 
-    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
-      "disabled",
-      false,
-    );
+    expect(
+      screen.getByRole("button", { name: "Create version 2" }),
+    ).toHaveProperty("disabled", false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create version 2" }));
 
     await waitFor(() => {
       expect(mocks.fetchWithContext).toHaveBeenCalledTimes(1);
@@ -266,7 +266,7 @@ describe("SchemaEditorForm", () => {
     fireEvent.change(screen.getByLabelText(/Name/), {
       target: { value: "ImportedOrder" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register schema" }));
     await waitFor(() =>
       expect(mocks.fetchWithContext).toHaveBeenCalledTimes(1),
     );

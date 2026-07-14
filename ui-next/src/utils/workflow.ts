@@ -10,6 +10,7 @@ import {
   SetVariableTaskDef,
   ForkJoinDynamicDef,
 } from "types/TaskType";
+import { HumanTaskDefinition } from "types/HumanTaskTypes";
 import {
   isDynamicForkTask,
   isHumanTask,
@@ -255,21 +256,35 @@ export type NameVersion = {
   name: string;
   version?: string;
 };
+export type IdVersion = {
+  id: string;
+  version?: string;
+};
 
-const extractUserFormNameVersion = (task: CommonTaskDef): NameVersion[] => {
-  if (isHumanTask(task)) {
-    if (task.inputParameters.__humanTaskDefinition.userFormTemplate?.name) {
-      return [
-        {
-          name: task.inputParameters.__humanTaskDefinition.userFormTemplate
-            .name,
-          version:
-            task.inputParameters.__humanTaskDefinition.userFormTemplate.version?.toString(),
-        },
-      ];
-    }
+const extractFormIdVersion = (task: CommonTaskDef): IdVersion[] => {
+  if (!isHumanTask(task)) return [];
+  const definition = task.inputParameters.__humanTaskDefinition;
+  if (definition.form?.id) {
+    return [
+      {
+        id: definition.form.id,
+        version: definition.form.version?.toString(),
+      },
+    ];
   }
-  return [];
+  // Legacy Orkes cloud templates are accepted on import, but never emitted by
+  // the OSS User Task authoring form.
+  const legacy = definition as HumanTaskDefinition & {
+    userFormTemplate?: { name?: string; version?: number };
+  };
+  return legacy.userFormTemplate?.name
+    ? [
+        {
+          id: legacy.userFormTemplate.name,
+          version: legacy.userFormTemplate.version?.toString(),
+        },
+      ]
+    : [];
 };
 
 const secretMatcher = (val: string) => {
@@ -308,7 +323,7 @@ const extractSchemaNameVersion = (task: CommonTaskDef): NameVersion[] => {
 type FoundDependencies = {
   integrationNames: Set<string>;
   promptNames: Set<string>;
-  userFormsNameVersion: NameVersion[];
+  formsIdVersion: IdVersion[];
   schemas: NameVersion[];
   secrets: Set<string>;
   env: Set<string>;
@@ -344,20 +359,20 @@ export function scanTasksForDependenciesInTasks(tasks: CommonTaskDef[]) {
       const env = extractEnvironmentVariables(task);
       env.forEach((ev) => acc.env.add(ev));
 
-      const userForms = extractUserFormNameVersion(task);
+      const forms = extractFormIdVersion(task);
 
       const schemas = extractSchemaNameVersion(task);
 
       return {
         ...acc,
-        userFormsNameVersion: acc.userFormsNameVersion.concat(userForms),
+        formsIdVersion: acc.formsIdVersion.concat(forms),
         schemas: acc.schemas.concat(schemas),
       };
     },
     {
       integrationNames: new Set<string>(),
       promptNames: new Set<string>(),
-      userFormsNameVersion: [],
+      formsIdVersion: [],
       secrets: new Set<string>(),
       schemas: [],
       env: new Set<string>(),
@@ -366,9 +381,15 @@ export function scanTasksForDependenciesInTasks(tasks: CommonTaskDef[]) {
   return {
     integrationNames: Array.from(extractedDependencies.integrationNames),
     promptNames: Array.from(extractedDependencies.promptNames),
-    userFormsNameVersion: uniqueNameVersion(
-      extractedDependencies.userFormsNameVersion,
-    ),
+    formsIdVersion: _uniqBy(
+      (form: IdVersion) => `${form.id}:${form.version || ""}`,
+    )(extractedDependencies.formsIdVersion),
+    userFormsNameVersion: _uniqBy(
+      (form: IdVersion) => `${form.id}:${form.version || ""}`,
+    )(extractedDependencies.formsIdVersion).map(({ id, version }) => ({
+      name: id,
+      version,
+    })),
     schemas: uniqueNameVersion(extractedDependencies.schemas),
     secrets: Array.from(extractedDependencies.secrets),
     env: Array.from(extractedDependencies.env),

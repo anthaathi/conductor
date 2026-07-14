@@ -10,6 +10,7 @@
  */
 
 import CodeIcon from "@mui/icons-material/Code";
+import AssignmentIndOutlinedIcon from "@mui/icons-material/AssignmentIndOutlined";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import PlayIcon from "@mui/icons-material/PlayArrowOutlined";
 import PlaylistPlayIcon from "@mui/icons-material/PlaylistPlay";
@@ -24,6 +25,8 @@ import {
   AGENT_EXECUTIONS_URL,
   AGENT_SECRETS_URL,
   EVENT_HANDLERS_URL,
+  FORMS_URL,
+  HUMAN_TASK_URL,
   NEW_TASK_DEF_URL,
   RUN_WORKFLOW_URL,
   SCHEDULER_DEFINITION_URL,
@@ -40,6 +43,7 @@ const isPlayground = featureFlags.isEnabled(FEATURES.PLAYGROUND);
 const hideFeedbackForm = !featureFlags.isEnabled(FEATURES.SHOW_FEEDBACK_FORM);
 const hideScheduler = !featureFlags.isEnabled(FEATURES.SCHEDULER);
 const hideAgentspan = !featureFlags.isEnabled(FEATURES.AGENTSPAN_ENABLED);
+const hideHumanTasks = !featureFlags.isEnabled(FEATURES.HUMAN_TASK);
 
 /**
  * Core sidebar position constants. Root and submenus both use 100, 200, 300, ...
@@ -51,6 +55,7 @@ const CORE_SIDEBAR_POSITIONS = {
   ROOT: {
     executionsSubMenu: 100,
     runWorkflow: 200,
+    humanTasksSubMenu: 275,
     definitionsSubMenu: 300,
     tenantsItem: 350,
     helpMenu: 400,
@@ -68,6 +73,7 @@ const CORE_SIDEBAR_POSITIONS = {
     taskDefItem: 200,
     eventHandlerDefItem: 300,
     schemasItem: 325,
+    formsItem: 330,
     schedulerDefItem: 350,
   },
   // Help submenu children
@@ -199,6 +205,39 @@ export function getCoreSidebarItems(open: boolean): MenuItemType[] {
       position: R.runWorkflow,
       component: <RunWorkflowButton open={open} />,
     },
+    {
+      id: "humanTasksSubMenu",
+      title: "User Tasks",
+      icon: <AssignmentIndOutlinedIcon />,
+      linkTo: "",
+      shortcuts: [],
+      hotkeys: "",
+      hidden: hideHumanTasks,
+      position: R.humanTasksSubMenu,
+      items: [
+        {
+          id: "myTasksItem",
+          title: "My Tasks",
+          icon: null,
+          linkTo: HUMAN_TASK_URL.MY_TASKS,
+          activeRoutes: [HUMAN_TASK_URL.TASK_ID],
+          shortcuts: [],
+          hotkeys: "",
+          hidden: hideHumanTasks,
+          position: 100,
+        },
+        {
+          id: "allTasksItem",
+          title: "All Tasks",
+          icon: null,
+          linkTo: HUMAN_TASK_URL.ALL_TASKS,
+          shortcuts: [],
+          hotkeys: "",
+          hidden: hideHumanTasks,
+          position: 200,
+        },
+      ],
+    },
     // Definitions submenu - core items only
     {
       id: "definitionsSubMenu",
@@ -256,6 +295,17 @@ export function getCoreSidebarItems(open: boolean): MenuItemType[] {
           hotkeys: "",
           hidden: false,
           position: D.schemasItem,
+        },
+        {
+          id: "formsItem",
+          title: "Forms",
+          icon: null,
+          linkTo: FORMS_URL.BASE,
+          activeRoutes: [FORMS_URL.NEW, FORMS_URL.ID_VERSION],
+          shortcuts: [],
+          hotkeys: "",
+          hidden: hideHumanTasks,
+          position: D.formsItem,
         },
         {
           id: "schedulerDefItem",

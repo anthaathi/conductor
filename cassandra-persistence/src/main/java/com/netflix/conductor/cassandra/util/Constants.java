@@ -26,6 +26,7 @@ public interface Constants {
     String TABLE_SCHEMA_DEFS = "schema_definitions";
     String TABLE_SCHEMA_DEFS_INDEX = "schema_definitions_index";
     String TABLE_EVENT_EXECUTIONS = "event_executions";
+    String TABLE_FORM_DEFINITIONS = "form_definitions";
     // Tenant-aware tables are created alongside legacy tables; existing tenantless tables are not
     // mutated automatically and require an operator-managed migration.
     String TABLE_TENANTS = "tenants";
@@ -61,6 +62,9 @@ public interface Constants {
     String TABLE_FILE_METADATA = "file_metadata";
     String FILE_ID_KEY = "file_id";
     String FILE_JSON_KEY = "json_data";
+    String FORM_ID_KEY = "form_id";
+    String FORM_VERSION_KEY = "form_version";
+    String FORM_JSON_KEY = "json_data";
 
     String ENTITY_TYPE_WORKFLOW = "workflow";
     String ENTITY_TYPE_TASK = "task";

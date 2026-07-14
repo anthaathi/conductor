@@ -1,5 +1,6 @@
 import { JsonSchema, Layout } from "@jsonforms/core";
 import { CommonTaskDef } from "./TaskType";
+import { FormDefinition } from "./FormTypes";
 import { TagDto } from "./Tag";
 
 export interface FormRenderProperties {
@@ -7,15 +8,7 @@ export interface FormRenderProperties {
   templateUI?: Layout;
 }
 
-export interface TemplateDataType extends FormRenderProperties {
-  createTime?: number;
-  updateTime?: number;
-  createdBy?: string;
-  updatedBy?: string;
-  name?: string;
-  version?: number;
-}
-
+// Legacy cloud-template shape retained for read-only import compatibility.
 export interface HumanTemplate extends FormRenderProperties {
   name: string;
   version: number;
@@ -45,11 +38,11 @@ export enum TriggerType {
 
 export type TriggerPolicy = {
   startWorkflowRequest: {
-    correlationId: string;
-    input: Record<string, unknown>;
+    correlationId?: string;
+    input?: Record<string, unknown>;
     name: string;
-    taskToDomain: Record<string, string>;
-    version: number;
+    taskToDomain?: Record<string, string>;
+    version?: number;
   };
   triggerType?: TriggerType;
 };
@@ -72,8 +65,8 @@ export type HumanTaskAssignment = {
 export type HumanTaskDefinition = {
   assignmentCompletionStrategy?: AssignmentCompletionStrategy;
   assignments?: HumanTaskAssignment[];
-  userFormTemplate?: Partial<HumanTemplate>;
-  taskTriggers?: Array<TriggerPolicy>;
+  form?: { id: string; version?: number };
+  taskTriggers?: TriggerPolicy[];
   displayName?: string;
   autoClaim?: boolean;
 };
@@ -83,7 +76,7 @@ export type HumanTaskInputParams = {
 };
 
 export interface HumanTaskDef extends CommonTaskDef {
-  inputParameters: HumanTaskInputParams;
+  inputParameters: HumanTaskInputParams & Record<string, unknown>;
 }
 
 export enum HumanTaskState {
@@ -95,64 +88,59 @@ export enum HumanTaskState {
   DELETED = "DELETED",
 }
 
-export type ExecutionHumanTaskDefI = {
-  assignments: HumanTaskAssignment[];
-  userFormTemplate: {
-    name: string;
-    version: number;
-  };
-  fullTemplate?: TemplateDataType;
-};
-
-type HumanTaskProcessContext = {
-  assigneeIndex: number;
-  lastUpdated: number;
-  state: HumanTaskState;
-};
-
 export type HumanExecutionTask = {
-  assignee: HumanTaskAssignee;
-  claimant: HumanTaskAssignee;
-  createdBy: string;
-  createdOn: number;
-  definitionName: string;
-  humanTaskDef: ExecutionHumanTaskDefI;
-  input: HumanTaskInputParams &
-    HumanTaskProcessContext &
-    Record<string, unknown>;
+  assignee?: HumanTaskAssignee;
+  claimant?: HumanTaskAssignee;
+  createdBy?: string;
+  createdOn?: number;
+  updatedBy?: string;
+  updatedOn?: number;
+  definitionName?: string;
+  displayName?: string;
+  humanTaskDef: HumanTaskDefinition;
+  formDefinition?: FormDefinition;
+  input: HumanTaskInputParams & Record<string, unknown>;
   taskId: string;
   state: HumanTaskState;
   workflowId: string;
-  workflowName: string;
-  taskRefName: string;
+  workflowName?: string;
+  taskRefName?: string;
   output: Record<string, unknown>;
 };
 
 export enum SearchType {
-  INBOX = "INBOX",
-  ADMIN = "ADMIN",
+  MY_TASKS = "MY_TASKS",
+  ALL_TASKS = "ALL_TASKS",
 }
+
 export interface HumanTaskSearchQuery {
   assignees?: HumanTaskAssignee[];
   claimants?: HumanTaskAssignee[];
   definitionNames?: string[];
+  displayNames?: string[];
   taskOutputQuery?: string;
   taskInputQuery?: string;
   fullTextQuery?: string;
-  states?: TriggerType[];
+  states?: HumanTaskState[];
   taskRefNames?: string[];
+  workflowIds?: string[];
   workflowNames?: string[];
-  query?: string;
-  size: number;
-  page: number;
-  rowsPerPage: number;
-  updateStartTime?: string;
-  updateEndTime?: string;
-  searchType?: SearchType;
-  searchId?: number;
+  size?: number;
+  start?: number;
+  updateStartTime?: number;
+  updateEndTime?: number;
+  searchType: SearchType;
 }
 
 export type HumanTaskSearchResponse = {
   totalHits: number;
   results: HumanExecutionTask[];
+  hits?: HumanExecutionTask[];
+  start?: number;
+  pageSizeLimit?: number;
+};
+
+export type HumanTaskClaimRequest = {
+  claimant: HumanTaskAssignee;
+  assignees?: HumanTaskAssignee[];
 };

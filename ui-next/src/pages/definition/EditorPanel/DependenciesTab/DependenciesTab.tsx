@@ -25,7 +25,10 @@ const DependenciesTab = () => {
     () => ({
       integrationNames: rawDependencies.integrationNames || [],
       promptNames: rawDependencies.promptNames || [],
-      userFormsNameVersion: rawDependencies.userFormsNameVersion || [],
+      formsIdVersion: rawDependencies.formsIdVersion || [],
+      userFormsNameVersion: (rawDependencies.formsIdVersion || []).map(
+        ({ id, version }) => ({ name: id, version }),
+      ),
       schemas: rawDependencies.schemas || [],
       secrets: rawDependencies.secrets || [],
       env: rawDependencies.env || [],

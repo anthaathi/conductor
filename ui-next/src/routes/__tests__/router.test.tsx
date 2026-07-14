@@ -19,6 +19,7 @@ vi.mock("utils", async (importOriginal) => {
       SHOW_GET_STARTED_PAGE: "SHOW_GET_STARTED_PAGE",
       TASK_INDEXING: "TASK_INDEXING",
       AGENTSPAN_ENABLED: "AGENTSPAN_ENABLED",
+      HUMAN_TASK: "HUMAN_TASK",
     },
   };
 });
@@ -35,6 +36,12 @@ vi.mock("utils/constants/route", () => ({
     NEW: "/eventHandlers/new",
   },
   EVENT_MONITOR_URL: { BASE: "/event-monitor", NAME: "/event-monitor/:name" },
+  FORMS_URL: {
+    BASE: "/forms",
+    NEW: "/forms/new",
+    ID_VERSION: "/forms/:formId/:version?",
+    PREVIEW: "/forms/:formId/:version/preview",
+  },
   GROUP_MANAGEMENT_URL: { BASE: "/groups" },
   ROLE_MANAGEMENT_URL: {
     BASE: "/roleManagement",
@@ -43,11 +50,9 @@ vi.mock("utils/constants/route", () => ({
     EDIT: "/roleManagement/roles/:id",
   },
   HUMAN_TASK_URL: {
-    TASK_ID: "/human/:taskId",
-    LIST: "/human",
-    TEMPLATES: "/human/templates",
-    TEMPLATES_NAME_VERSION: "/human/templates/:name/:version",
-    TASK_INBOX: "/human/inbox",
+    MY_TASKS: "/human/my-tasks",
+    ALL_TASKS: "/human/all-tasks",
+    TASK_ID: "/human/task/:taskId?",
   },
   INTEGRATIONS_MANAGEMENT_URL: { BASE: "/integrations" },
   NEW_TASK_DEF_URL: "/taskDef/new",
@@ -153,6 +158,24 @@ vi.mock("pages/agent", () => ({
   AgentExecutions: () => ({ type: "AgentExecutions" }),
   Skills: () => ({ type: "Skills" }),
   Secrets: () => ({ type: "Secrets" }),
+}));
+vi.mock("pages/forms/FormEditorPage", () => ({
+  FormEditorPage: () => ({ type: "FormEditorPage" }),
+}));
+vi.mock("pages/forms/FormsPage", () => ({
+  FormsPage: () => ({ type: "FormsPage" }),
+}));
+vi.mock("pages/forms/FormPreviewPage", () => ({
+  FormPreviewPage: () => ({ type: "FormPreviewPage" }),
+}));
+vi.mock("pages/human/AllTasksPage", () => ({
+  AllTasksPage: () => ({ type: "AllTasksPage" }),
+}));
+vi.mock("pages/human/MyTasksPage", () => ({
+  MyTasksPage: () => ({ type: "MyTasksPage" }),
+}));
+vi.mock("pages/human/TaskPage", () => ({
+  TaskPage: () => ({ type: "HumanTaskPage" }),
 }));
 vi.mock("../pages/definition/EventHandler/EventHandler", () => ({
   default: () => ({ type: "EventHandlerDefinition" }),
@@ -271,6 +294,32 @@ describe("router (OSS)", () => {
     });
   });
 
+  describe("Human Task gating", () => {
+    const HUMAN_PATHS = [
+      "/forms",
+      "/forms/new",
+      "/forms/:formId/:version?",
+      "/forms/:formId/:version/preview",
+      "/human/my-tasks",
+      "/human/all-tasks",
+      "/human/task/:taskId?",
+    ];
+
+    it("includes Forms and User Task routes when HUMAN_TASK is on", () => {
+      mockFeatureFlags.isEnabled.mockImplementation(
+        (feature: string) => feature === "HUMAN_TASK",
+      );
+      const paths = collectPaths(getRoutes());
+      HUMAN_PATHS.forEach((path) => expect(paths).toContain(path));
+    });
+
+    it("omits Forms and User Task routes when HUMAN_TASK is off", () => {
+      mockFeatureFlags.isEnabled.mockReturnValue(false);
+      const paths = collectPaths(getRoutes());
+      HUMAN_PATHS.forEach((path) => expect(paths).not.toContain(path));
+    });
+  });
+
   describe("Route structure", () => {
     it("should have a single root route with App element", () => {
       const routes = getRoutes();
@@ -364,9 +413,7 @@ describe("router (OSS)", () => {
       const routes = getRoutes();
       const allRoutes = flattenRoutes(routes);
 
-      const tenantsRoute = allRoutes.find(
-        (route) => route.path === "/tenants",
-      );
+      const tenantsRoute = allRoutes.find((route) => route.path === "/tenants");
       expect(tenantsRoute).toBeDefined();
       expect(tenantsRoute?.element).toBeDefined();
     });
@@ -375,9 +422,7 @@ describe("router (OSS)", () => {
       const routes = getRoutes();
       const allRoutes = flattenRoutes(routes);
 
-      const schemaBase = allRoutes.find(
-        (route) => route.path === "/schemas",
-      );
+      const schemaBase = allRoutes.find((route) => route.path === "/schemas");
       const schemaDef = allRoutes.find(
         (route) => route.path === "/schemas/schemaDef",
       );

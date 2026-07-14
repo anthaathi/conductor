@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@mui/icons-material/Code", () => ({ default: () => null }));
+vi.mock("@mui/icons-material/AssignmentIndOutlined", () => ({
+  default: () => null,
+}));
 vi.mock("@mui/icons-material/PlayArrowOutlined", () => ({
   default: () => null,
 }));
@@ -23,9 +26,12 @@ vi.mock("utils", () => ({
     SHOW_FEEDBACK_FORM: "SHOW_FEEDBACK_FORM",
     SCHEDULER: "SCHEDULER",
     AGENTSPAN_ENABLED: "AGENTSPAN_ENABLED",
+    HUMAN_TASK: "HUMAN_TASK",
   },
   featureFlags: {
-    isEnabled: vi.fn((feature: string) => feature === "SCHEDULER"),
+    isEnabled: vi.fn(
+      (feature: string) => feature === "SCHEDULER" || feature === "HUMAN_TASK",
+    ),
     getValue: vi.fn(() => undefined),
   },
 }));
@@ -35,6 +41,16 @@ vi.mock("utils/constants/route", () => ({
     BASE: "/eventHandlers",
     NAME: "/eventHandlers/:name",
     NEW: "/eventHandlers/new",
+  },
+  FORMS_URL: {
+    BASE: "/forms",
+    NEW: "/forms/new",
+    ID_VERSION: "/forms/:formId/:version?",
+  },
+  HUMAN_TASK_URL: {
+    MY_TASKS: "/human/my-tasks",
+    ALL_TASKS: "/human/all-tasks",
+    TASK_ID: "/human/task/:taskId?",
   },
   NEW_TASK_DEF_URL: "/taskDef/new",
   RUN_WORKFLOW_URL: "/runWorkflow",
@@ -252,9 +268,7 @@ describe("getCoreSidebarItems", () => {
         "schemasItem",
       );
       expect(schemas?.activeRoutes).toContain("/schemas/schemaDef");
-      expect(schemas?.activeRoutes).toContain(
-        "/schemas/:schemaName/:version?",
-      );
+      expect(schemas?.activeRoutes).toContain("/schemas/:schemaName/:version?");
     });
 
     it("is positioned after eventHandlerDefItem (300) and before schedulerDefItem (350)", () => {
@@ -266,10 +280,25 @@ describe("getCoreSidebarItems", () => {
       const scheduler = defMenu?.items?.find(
         (i) => i.id === "schedulerDefItem",
       );
-      expect(schemas?.position).toBeGreaterThan(
-        eventHandler?.position ?? 0,
-      );
+      expect(schemas?.position).toBeGreaterThan(eventHandler?.position ?? 0);
       expect(schemas?.position).toBeLessThan(scheduler?.position ?? Infinity);
+    });
+  });
+
+  describe("User Tasks and Forms", () => {
+    it("registers My Tasks and All Tasks in the User Tasks section", () => {
+      const humanMenu = findItem(items, "humanTasksSubMenu");
+      expect(humanMenu?.hidden).toBe(false);
+      expect(humanMenu?.items?.map((item) => item.linkTo)).toEqual([
+        "/human/my-tasks",
+        "/human/all-tasks",
+      ]);
+    });
+
+    it("registers Forms in Definitions", () => {
+      const forms = findNestedItem(items, "definitionsSubMenu", "formsItem");
+      expect(forms?.linkTo).toBe("/forms");
+      expect(forms?.activeRoutes).toContain("/forms/:formId/:version?");
     });
   });
 
@@ -298,9 +327,7 @@ describe("getCoreSidebarItems", () => {
       const tenants = findItem(items, "tenantsItem");
       const definitions = findItem(items, "definitionsSubMenu");
       const help = findItem(items, "helpMenu");
-      expect(tenants?.position).toBeGreaterThan(
-        definitions?.position ?? 0,
-      );
+      expect(tenants?.position).toBeGreaterThan(definitions?.position ?? 0);
       expect(tenants?.position).toBeLessThan(help?.position ?? Infinity);
     });
   });

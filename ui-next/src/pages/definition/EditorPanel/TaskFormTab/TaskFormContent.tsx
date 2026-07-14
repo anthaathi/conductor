@@ -14,6 +14,7 @@ import {
   GetWorkflowTaskForm,
   HTTPPollTaskForm,
   HTTPTaskForm,
+  HumanTaskForm,
   INLINETaskForm,
   JDBCTaskForm,
   JOINTaskForm,
@@ -120,6 +121,8 @@ const getTaskForm = (type: string) => {
       return UpdateTaskForm;
     case TaskType.INTEGRATION:
       return MCPTaskForm;
+    case TaskType.HUMAN:
+      return HumanTaskForm;
 
     // Operators
     case TaskType.DECISION:

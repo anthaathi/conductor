@@ -227,3 +227,143 @@ This workflow:
 1. Sends a Slack notification when approval is needed
 2. Waits for human approval
 3. Sends a follow-up notification with the approval result
+
+## User Task assignment and forms
+
+The workflow wire type remains `HUMAN`. The workflow editor labels it **User Task** and stores assignment and optional form metadata in `inputParameters.__humanTaskDefinition`.
+
+```json
+{
+  "name": "loan_approval",
+  "taskReferenceName": "loan_approval_ref",
+  "type": "HUMAN",
+  "inputParameters": {
+    "__humanTaskDefinition": {
+      "displayName": "Loan Approval",
+      "form": {
+        "id": "approval-form",
+        "version": 1
+      },
+      "assignmentCompletionStrategy": "LEAVE_OPEN",
+      "assignments": [
+        {
+          "assignee": {
+            "userType": "CONDUCTOR_GROUP",
+            "user": "loan-reviewers"
+          },
+          "slaMinutes": 0
+        }
+      ]
+    }
+  }
+}
+```
+
+The `form` property is optional. Without it, the task can still be assigned, claimed, saved, and completed with arbitrary JSON output. Supported assignee types are `CONDUCTOR_USER`, `CONDUCTOR_GROUP`, `EXTERNAL_USER`, and `EXTERNAL_GROUP`.
+
+Set the UI `HUMAN_TASK` feature flag to `true` to show **Forms**, **My Tasks**, and **All Tasks**. For a local `ui-next` build, update `ui-next/public/context.js`:
+
+```js
+HUMAN_TASK: true,
+```
+
+## Forms API
+
+Forms are versioned metadata entities. Their `schema` is a complete bpmn.io form-js schema.
+
+<!-- TODO: verify against live server -->
+```bash
+curl -X POST '{{ server_host }}/api/forms?newVersion=false' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "approval-form",
+    "name": "Approval Form",
+    "schema": {
+      "type": "default",
+      "components": [
+        {
+          "type": "checkbox",
+          "key": "approved",
+          "label": "Approved"
+        }
+      ]
+    }
+  }'
+```
+
+Use `newVersion=true` with `version: 0` to allocate the next version. `GET /api/forms` returns the latest version of each form by default; add `allVersions=true` to return every version. Exact versions are available at `GET /api/forms/{id}/{version}`.
+
+## User Task inbox and actions API
+
+OSS Conductor does not infer the current user's group memberships. A My Tasks request therefore supplies the user's actor and group actors explicitly.
+
+<!-- TODO: verify against live server -->
+```bash
+curl -X POST '{{ server_host }}/api/human/tasks/search' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "searchType": "MY_TASKS",
+    "start": 0,
+    "size": 20,
+    "assignees": [
+      {
+        "userType": "CONDUCTOR_USER",
+        "user": "alice@example.com"
+      },
+      {
+        "userType": "CONDUCTOR_GROUP",
+        "user": "loan-reviewers"
+      }
+    ],
+    "claimants": [
+      {
+        "userType": "CONDUCTOR_USER",
+        "user": "alice@example.com"
+      }
+    ]
+  }'
+```
+
+Use `searchType: "ALL_TASKS"` for the administrative/search view.
+
+For a group-assigned task, the claimant is the concrete user. Include the assigned group in `assignees` so the server can verify the request-provided group membership.
+
+<!-- TODO: verify against live server -->
+```bash
+curl -X POST '{{ server_host }}/api/human/tasks/{taskId}/claim?overrideAssignment=false&withForm=true' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "claimant": {
+      "userType": "CONDUCTOR_USER",
+      "user": "alice@example.com"
+    },
+    "assignees": [
+      {
+        "userType": "CONDUCTOR_USER",
+        "user": "alice@example.com"
+      },
+      {
+        "userType": "CONDUCTOR_GROUP",
+        "user": "loan-reviewers"
+      }
+    ]
+  }'
+```
+
+Save draft output without advancing the workflow:
+
+<!-- TODO: verify against live server -->
+```bash
+curl -X POST '{{ server_host }}/api/human/tasks/{taskId}/update?complete=false' \
+  -H 'Content-Type: application/json' \
+  -d '{"approved":true,"comments":"Draft"}'
+```
+
+Submit output and advance the blocked workflow:
+
+<!-- TODO: verify against live server -->
+```bash
+curl -X POST '{{ server_host }}/api/human/tasks/{taskId}/update?complete=true' \
+  -H 'Content-Type: application/json' \
+  -d '{"approved":true,"comments":"Approved"}'
+```

@@ -51,6 +51,7 @@ vi.mock("plugins/fetch", () => ({
 }));
 
 vi.mock("@phosphor-icons/react", () => ({
+  ArrowClockwise: () => <span data-testid="refresh-icon" />,
   Eye: () => <span data-testid="preview-icon" />,
   Trash: () => <span data-testid="delete-icon" />,
 }));
@@ -186,9 +187,7 @@ vi.mock("components", () => ({
   }: {
     children?: React.ReactNode;
     onClick?: () => void;
-  }) => (
-    <button onClick={onClick}>{children}</button>
-  ),
+  }) => <button onClick={onClick}>{children}</button>,
   IconButton: ({
     id,
     onClick,
@@ -221,10 +220,7 @@ vi.mock("components", () => ({
       {props.data.map((row) => (
         <div key={String(row.id)} data-testid={`row-${String(row.id)}`}>
           {props.columns.map((col) => (
-            <span
-              key={col.id}
-              data-testid={`cell-${String(row.id)}-${col.id}`}
-            >
+            <span key={col.id} data-testid={`cell-${String(row.id)}-${col.id}`}>
               {col.renderer
                 ? col.renderer(row[col.name], row)
                 : String(row[col.name] ?? "")}

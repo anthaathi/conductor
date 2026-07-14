@@ -78,6 +78,10 @@ describe("checkPathFlag", () => {
     it("/human is blocked when HUMAN_TASK flag is disabled (even without SKU)", () => {
       expect(checkPathFlag("/human")).toBe(false);
     });
+    it("/forms is blocked when HUMAN_TASK flag is disabled", () => {
+      expect(checkPathFlag("/forms")).toBe(false);
+    });
+
 
     // /integrations IS listed in pathFlagMapWithoutSKU, gated by INTEGRATIONS flag (false)
     it("/integrations is blocked when INTEGRATIONS flag is disabled (even without SKU)", () => {
