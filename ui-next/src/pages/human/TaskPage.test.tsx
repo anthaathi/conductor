@@ -90,6 +90,19 @@ const claimedTask = {
   claimant: { userType: AssigneeType.CONDUCTOR_USER, user: "alice" },
 };
 
+const externalAssignedTask = {
+  ...baseTask,
+  assignee: { userType: AssigneeType.EXTERNAL_USER, user: "test" },
+  humanTaskDef: {
+    assignments: [
+      {
+        assignee: { userType: AssigneeType.EXTERNAL_USER, user: "test" },
+        slaMinutes: 0,
+      },
+    ],
+  },
+};
+
 describe("TaskPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -149,6 +162,43 @@ describe("TaskPage", () => {
       ),
     );
     expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("claims a directly assigned external user with the assigned identity", async () => {
+    mocks.fetch.mockResolvedValue(externalAssignedTask);
+    render(
+      <ThemeProvider>
+        <TaskPage />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByLabelText("Assigned to")).toHaveValue(
+      "EXTERNAL_USER: test",
+    );
+    expect(screen.getByLabelText("Claim as user")).toHaveValue("test");
+    expect(screen.getByLabelText("Claim as user")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+
+    await waitFor(() =>
+      expect(mocks.claim).toHaveBeenCalledWith(
+        "task-1",
+        {
+          claimant: {
+            userType: AssigneeType.EXTERNAL_USER,
+            user: "test",
+          },
+          assignees: [
+            {
+              userType: AssigneeType.EXTERNAL_USER,
+              user: "test",
+            },
+          ],
+        },
+        { overrideAssignment: false, withForm: true },
+        headers,
+      ),
+    );
   });
 
   it("claims, saves, submits, and reassigns a form-less task", async () => {

@@ -50,6 +50,9 @@ export const TaskPage = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [claimant, setClaimant] = useState("");
+  const [claimantType, setClaimantType] = useState<AssigneeType>(
+    AssigneeType.CONDUCTOR_USER,
+  );
   const [claimGroup, setClaimGroup] = useState("");
   const [output, setOutput] = useState("{}");
   const [skipReason, setSkipReason] = useState("");
@@ -59,12 +62,27 @@ export const TaskPage = () => {
     if (!taskId) return;
     setLoading(true);
     setError("");
+    setClaimant("");
+    setClaimantType(AssigneeType.CONDUCTOR_USER);
+    setClaimGroup("");
     try {
       const result = await fetchHumanTask(taskId, true, authHeaders);
       setTask(result);
       setOutput(JSON.stringify(result.output || {}, null, 2));
       setAssignments(result.humanTaskDef.assignments || []);
-      if (result.claimant?.user) setClaimant(result.claimant.user);
+      // Surface the claimant, or when unclaimed the nominated non-group
+      // assignee, so the claim payload carries the matching userType. The
+      // backend compares both userType and user, so an EXTERNAL_USER assignee
+      // must be claimed as EXTERNAL_USER or the claim is rejected.
+      const nominated =
+        result.claimant ??
+        (result.assignee && !result.assignee.userType.endsWith("_GROUP")
+          ? result.assignee
+          : undefined);
+      if (nominated?.user) {
+        setClaimant(nominated.user);
+        if (nominated.userType) setClaimantType(nominated.userType);
+      }
     } catch {
       setError("Unable to load the User Task");
     } finally {
@@ -122,6 +140,8 @@ export const TaskPage = () => {
   const assignedGroup = task.assignee?.userType.endsWith("_GROUP")
     ? task.assignee
     : undefined;
+  const assignedUser =
+    task.assignee && !assignedGroup ? task.assignee : undefined;
 
   return (
     <Box>
@@ -143,60 +163,99 @@ export const TaskPage = () => {
         <Stack gap={2}>
           {error && <Typography color="error">{error}</Typography>}
           <Paper variant="outlined" sx={{ borderRadius: 0, p: 2 }}>
-            <Stack direction={{ xs: "column", md: "row" }} gap={2}>
-              <ConductorInput
-                label="Claim as user"
-                name="claimant"
-                value={claimant}
-                onChange={(event) => setClaimant(event.target.value)}
-                disabled={terminal}
-              />
-              {assignedGroup && (
-                <ConductorInput
-                  label="Group membership"
-                  name="claimGroup"
-                  value={claimGroup || assignedGroup.user}
-                  onChange={(event) => setClaimGroup(event.target.value)}
-                  helperText={`Assigned group: ${assignedGroup.user}`}
-                />
+            <Stack gap={2}>
+              {(task.assignee || task.claimant) && (
+                <Stack direction={{ xs: "column", md: "row" }} gap={2}>
+                  <ConductorInput
+                    label="Assigned to"
+                    name="assignee"
+                    value={
+                      task.assignee
+                        ? `${task.assignee.userType}: ${task.assignee.user}`
+                        : "—"
+                    }
+                    disabled
+                  />
+                  <ConductorInput
+                    label="Claimed by"
+                    name="claimedBy"
+                    value={
+                      task.claimant
+                        ? `${task.claimant.userType}: ${task.claimant.user}`
+                        : "—"
+                    }
+                    disabled
+                  />
+                </Stack>
               )}
-              <Button
-                disabled={busy || terminal || !claimant.trim()}
-                onClick={() =>
-                  run(() => {
-                    const actor = {
-                      userType: AssigneeType.CONDUCTOR_USER,
-                      user: claimant.trim(),
-                    };
-                    const group = claimGroup.trim() || assignedGroup?.user;
-                    return claimHumanTask(
-                      task.taskId,
-                      {
-                        claimant: actor,
-                        assignees: [
-                          actor,
-                          ...(group && assignedGroup
-                            ? [{ ...assignedGroup, user: group }]
-                            : []),
-                        ],
-                      },
-                      { overrideAssignment: false, withForm: true },
-                      authHeaders,
-                    );
-                  })
-                }
-              >
-                Claim
-              </Button>
-              <Button
-                variant="outlined"
-                disabled={busy || terminal || !task.claimant}
-                onClick={() =>
-                  run(() => releaseHumanTask(task.taskId, authHeaders))
-                }
-              >
-                Release
-              </Button>
+              <Stack direction={{ xs: "column", md: "row" }} gap={2}>
+                <ConductorSelect
+                  label="Actor type"
+                  name="claimant-type"
+                  value={claimantType}
+                  sx={{ minWidth: 210 }}
+                  items={Object.values(AssigneeType)}
+                  onChange={(event) =>
+                    setClaimantType(event.target.value as AssigneeType)
+                  }
+                  disabled={terminal || Boolean(assignedUser)}
+                />
+                <ConductorInput
+                  label="Claim as user"
+                  name="claimant"
+                  value={claimant}
+                  onChange={(event) => setClaimant(event.target.value)}
+                  disabled={terminal || Boolean(assignedUser)}
+                />
+                {assignedGroup && (
+                  <ConductorInput
+                    label="Group membership"
+                    name="claimGroup"
+                    value={claimGroup || assignedGroup.user}
+                    onChange={(event) => setClaimGroup(event.target.value)}
+                    helperText={`Assigned group: ${assignedGroup.user}`}
+                  />
+                )}
+                <Button
+                  disabled={
+                    busy || terminal || !(assignedUser?.user || claimant.trim())
+                  }
+                  onClick={() =>
+                    run(() => {
+                      const actor = assignedUser ?? {
+                        userType: claimantType,
+                        user: claimant.trim(),
+                      };
+                      const group = claimGroup.trim() || assignedGroup?.user;
+                      return claimHumanTask(
+                        task.taskId,
+                        {
+                          claimant: actor,
+                          assignees: [
+                            actor,
+                            ...(group && assignedGroup
+                              ? [{ ...assignedGroup, user: group }]
+                              : []),
+                          ],
+                        },
+                        { overrideAssignment: false, withForm: true },
+                        authHeaders,
+                      );
+                    })
+                  }
+                >
+                  Claim
+                </Button>
+                <Button
+                  variant="outlined"
+                  disabled={busy || terminal || !task.claimant}
+                  onClick={() =>
+                    run(() => releaseHumanTask(task.taskId, authHeaders))
+                  }
+                >
+                  Release
+                </Button>
+              </Stack>
             </Stack>
           </Paper>
 
